@@ -98,9 +98,14 @@ function ChatContent() {
             <ArrowLeft className="w-4 h-4 mr-1" />
             Back to list
           </button>
-          <h1 className="text-xl font-bold text-gray-900 truncate" title={data.db_name}>
-            {data.db_name}
+          <h1 className="text-xl font-bold text-gray-900 truncate" title={data.path || data.db_name}>
+            {data.path ? (data.path.replace(/\/$/, "").split("/").pop() || data.path) : data.db_name.replace(".db", "")}
           </h1>
+          {data.path && (
+            <p className="text-xs text-gray-500 font-mono mt-1 truncate" title={data.path.replace(/^file:\/\//, "")}>
+              {data.path.replace(/^file:\/\//, "")}
+            </p>
+          )}
         </div>
         
         <div className="flex-1 overflow-y-auto p-6">

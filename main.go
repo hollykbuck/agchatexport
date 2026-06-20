@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strings"
 
 	"github.com/hollykbuck/agchatexport/pb"
@@ -122,13 +124,35 @@ func apiListChats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dbNames := make([]string, 0, len(files))
-	for _, f := range files {
-		dbNames = append(dbNames, filepath.Base(f))
+	type ChatInfo struct {
+		Name         string `json:"name"`
+		Path         string `json:"path"`
+		FirstMessage string `json:"first_message"`
+		ModTime      int64  `json:"mod_time"`
 	}
 
+	chats := make([]ChatInfo, 0, len(files))
+	for _, f := range files {
+		info, err := os.Stat(f)
+		if err != nil {
+			continue
+		}
+		path := getWorkspacePath(f)
+		firstMsg := getFirstUserMessage(f)
+		chats = append(chats, ChatInfo{
+			Name:         filepath.Base(f),
+			Path:         path,
+			FirstMessage: firstMsg,
+			ModTime:      info.ModTime().Unix(),
+		})
+	}
+
+	sort.Slice(chats, func(i, j int) bool {
+		return chats[i].ModTime > chats[j].ModTime
+	})
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string][]string{"chats": dbNames})
+	json.NewEncoder(w).Encode(map[string][]ChatInfo{"chats": chats})
 }
 
 func apiChatDetail(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +172,7 @@ func apiChatDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	artifacts := getArtifacts(config.BrainDir, dbUUID)
+	path := getWorkspacePath(dbPath)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -155,6 +180,7 @@ func apiChatDetail(w http.ResponseWriter, r *http.Request) {
 		"db_uuid":   dbUUID,
 		"messages":  messages,
 		"artifacts": artifacts,
+		"path":      path,
 	})
 }
 
@@ -262,4 +288,119 @@ func apiViewArtifact(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	io.Copy(w, f)
+}
+
+func getWorkspacePath(dbPath string) string {
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return ""
+	}
+	defer db.Close()
+
+	// Try trajectory_metadata_blob first
+	var data []byte
+	err = db.QueryRow("SELECT data FROM trajectory_metadata_blob WHERE id='main'").Scan(&data)
+	if err == nil {
+		path := extractPathFromBlob(data)
+		if path != "" {
+			return path
+		}
+	}
+
+	// Try executor_metadata
+	err = db.QueryRow("SELECT data FROM executor_metadata ORDER BY idx DESC LIMIT 1").Scan(&data)
+	if err == nil {
+		path := extractPathFromBlob(data)
+		if path != "" {
+			return path
+		}
+	}
+
+	// Try steps table metadata
+	rows, err := db.Query("SELECT metadata FROM steps ORDER BY idx DESC")
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var metadata []byte
+			if err := rows.Scan(&metadata); err == nil {
+				path := extractPathFromBlob(metadata)
+				if path != "" {
+					return path
+				}
+			}
+		}
+	}
+
+	return ""
+}
+
+func extractPathFromBlob(data []byte) string {
+	pos := bytes.Index(data, []byte("file:///"))
+	if pos == -1 {
+		return ""
+	}
+
+	// Decode varint backward
+	length := decodeVarintBackward(data, pos)
+	if length <= 0 || pos+length > len(data) {
+		return ""
+	}
+
+	return string(data[pos : pos+length])
+}
+
+func decodeVarintBackward(data []byte, pos int) int {
+	if pos <= 0 {
+		return 0
+	}
+	end := pos - 1
+	start := end
+	for start > 0 && (data[start-1]&0x80) != 0 {
+		start--
+	}
+	var val int
+	var shift uint
+	for idx := start; idx <= end; idx++ {
+		b := data[idx]
+		val |= int(b&0x7f) << shift
+		shift += 7
+	}
+	return val
+}
+
+func getFirstUserMessage(dbPath string) string {
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return ""
+	}
+	defer db.Close()
+
+	rows, err := db.Query("SELECT step_payload FROM steps ORDER BY idx")
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			continue
+		}
+
+		step := &pb.Step{}
+		if err := proto.Unmarshal(payload, step); err != nil {
+			continue
+		}
+
+		if step.UserMessage != nil {
+			content := step.UserMessage.TextContent_2
+			if content == "" && step.UserMessage.NestedContent_3 != nil {
+				content = step.UserMessage.NestedContent_3.RawText
+			}
+			if content != "" {
+				return content
+			}
+		}
+	}
+	return ""
 }

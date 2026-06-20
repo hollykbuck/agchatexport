@@ -2,7 +2,14 @@ import { ChatDetail } from "./types";
 
 const API_BASE = "http://localhost:7396";
 
-export async function getChats(): Promise<string[]> {
+export interface ChatInfo {
+  name: string;
+  path: string;
+  first_message: string;
+  mod_time: number;
+}
+
+export async function getChats(): Promise<ChatInfo[]> {
   const res = await fetch(`${API_BASE}/api/chats`);
   if (!res.ok) throw new Error("Failed to fetch chats");
   const data = await res.json();

@@ -22,4 +22,6 @@ export interface ChatDetail {
   db_uuid: string;
   messages: Message[];
   artifacts: string[];
+  path?: string;
 }
+
