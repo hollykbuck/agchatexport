@@ -72,11 +72,120 @@ def get_artifacts(brain_dir, db_uuid):
                 artifacts.append(rel_path)
     return artifacts
 
+def decode_varint_backward(blob, pos):
+    if pos <= 0:
+        return 0
+    end = pos - 1
+    start = end
+    while start > 0 and (blob[start - 1] & 0x80) != 0:
+        start -= 1
+    val = 0
+    shift = 0
+    for idx in range(start, end + 1):
+        b = blob[idx]
+        val |= (b & 0x7f) << shift
+        shift += 7
+    return val
+
+def extract_path_from_blob(data):
+    if not data:
+        return ""
+    pos = data.find(b'file:///')
+    if pos == -1:
+        return ""
+    length = decode_varint_backward(data, pos)
+    if length <= 0 or pos + length > len(data):
+        return ""
+    try:
+        return data[pos : pos + length].decode('utf-8', errors='ignore')
+    except Exception:
+        return ""
+
+async def get_workspace_path(db_path):
+    try:
+        async with aiosqlite.connect(db_path) as db:
+            # Try trajectory_metadata_blob first
+            try:
+                async with db.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main'") as cursor:
+                    row = await cursor.fetchone()
+                    if row and row[0]:
+                        path = extract_path_from_blob(row[0])
+                        if path:
+                            return path
+            except Exception:
+                pass
+
+            # Try executor_metadata
+            try:
+                async with db.execute("SELECT data FROM executor_metadata ORDER BY idx DESC LIMIT 1") as cursor:
+                    row = await cursor.fetchone()
+                    if row and row[0]:
+                        path = extract_path_from_blob(row[0])
+                        if path:
+                            return path
+            except Exception:
+                pass
+
+            # Try steps table metadata
+            try:
+                async with db.execute("SELECT metadata FROM steps ORDER BY idx DESC") as cursor:
+                    async for row in cursor:
+                        if row[0]:
+                            path = extract_path_from_blob(row[0])
+                            if path:
+                                return path
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return ""
+
+async def get_first_user_message(db_path):
+    try:
+        async with aiosqlite.connect(db_path) as db:
+            async with db.execute("SELECT step_payload FROM steps ORDER BY idx") as cursor:
+                async for row in cursor:
+                    if not row[0]:
+                        continue
+                    step = agent_steps_pb2.Step()
+                    try:
+                        step.ParseFromString(row[0])
+                    except Exception:
+                        continue
+                    if step.HasField('user_message'):
+                        content = step.user_message.text_content_2 or (
+                            step.user_message.nested_content_3.raw_text if step.user_message.HasField('nested_content_3') else ""
+                        )
+                        if content:
+                            return content
+    except Exception:
+        pass
+    return ""
+
 async def api_list_chats(request):
     db_dir = request.app['DB_DIR']
     db_files = glob.glob(os.path.join(db_dir, '*.db'))
-    db_names = [os.path.basename(f) for f in db_files]
-    return web.json_response({"chats": db_names})
+    
+    chats = []
+    for f in db_files:
+        try:
+            stat = os.stat(f)
+            mod_time = int(stat.st_mtime)
+        except Exception:
+            mod_time = 0
+            
+        path = await get_workspace_path(f)
+        first_msg = await get_first_user_message(f)
+        
+        chats.append({
+            "name": os.path.basename(f),
+            "path": path,
+            "first_message": first_msg,
+            "mod_time": mod_time
+        })
+        
+    chats.sort(key=lambda x: x["mod_time"], reverse=True)
+    return web.json_response({"chats": chats})
 
 async def api_chat_detail(request):
     db_dir = request.app['DB_DIR']
@@ -90,12 +199,14 @@ async def api_chat_detail(request):
         
     messages = await get_messages(db_path)
     artifacts = get_artifacts(brain_dir, db_uuid)
+    path = await get_workspace_path(db_path)
     
     return web.json_response({
         "db_name": db_name,
         "db_uuid": db_uuid,
         "messages": messages,
-        "artifacts": artifacts
+        "artifacts": artifacts,
+        "path": path
     })
 
 async def api_view_artifact(request):
