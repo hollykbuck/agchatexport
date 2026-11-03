@@ -16,7 +16,9 @@ import {
   ExternalLink,
   Download,
   FileJson,
-  FileCode
+  FileCode,
+  Brain,
+  Bell
 } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -55,7 +57,13 @@ function ChatContent() {
   const exportAsJSONL = () => {
     if (!data) return;
     const jsonl = data.messages
-      .map(msg => JSON.stringify({ role: msg.role, content: msg.content, step: msg.idx }))
+      .map(msg => JSON.stringify({
+        role: msg.role,
+        content: msg.content,
+        thought: msg.thought,
+        tool_call: msg.tool_call,
+        step: msg.idx
+      }))
       .join("\n");
     downloadFile(jsonl, `${data.db_name}.jsonl`, "application/x-jsonlines");
   };
@@ -64,7 +72,13 @@ function ChatContent() {
     if (!data) return;
     let md = `# Chat Export: ${data.db_name}\n\n`;
     data.messages.forEach(msg => {
-      md += `### ${msg.role} (Step ${msg.idx})\n\n${msg.content}\n\n`;
+      md += `### ${msg.role} (Step ${msg.idx})\n\n`;
+      if (msg.thought) {
+        md += `> **Thinking**:\n> ${msg.thought.split("\n").join("\n> ")}\n\n`;
+      }
+      if (msg.content) {
+        md += `${msg.content}\n\n`;
+      }
       if (msg.tool_call) {
         md += `**Action**: \`${msg.tool_call.tool_name}\`\n`;
         md += `\`\`\`json\n${JSON.stringify(msg.tool_call.args || msg.tool_call.args_raw, null, 2)}\n\`\`\`\n\n`;
@@ -183,26 +197,48 @@ function MessageBubble({ msg }: { msg: Message }) {
   const isUser = msg.role === "USER";
   const isAssistant = msg.role === "ASSISTANT";
   const isObservation = msg.role === "OBSERVATION";
+  const isSystem = msg.role === "SYSTEM";
 
   return (
     <div className={cn(
       "p-6 rounded-2xl shadow-sm border",
       isUser && "bg-blue-50 border-blue-100 ml-12",
       isAssistant && "bg-white border-gray-100 mr-12",
-      isObservation && "bg-gray-100 border-gray-200 font-mono text-sm mx-6"
+      isObservation && "bg-gray-100 border-gray-200 font-mono text-sm mx-6",
+      isSystem && "bg-amber-50 border-amber-200 text-amber-900 text-xs mx-12"
     )}>
       <div className="flex items-center gap-2 mb-3 text-xs font-bold uppercase tracking-wider text-gray-400">
         {isUser && <User className="w-4 h-4 text-blue-500" />}
         {isAssistant && <Bot className="w-4 h-4 text-green-500" />}
         {isObservation && <Terminal className="w-4 h-4 text-orange-500" />}
+        {isSystem && <Bell className="w-4 h-4 text-amber-500" />}
         <span>{msg.role} (Step {msg.idx})</span>
+        {isSystem && msg.notification_type && (
+          <span className="text-[10px] bg-amber-200 text-amber-800 px-1.5 py-0.5 rounded font-mono">
+            {msg.notification_type}
+          </span>
+        )}
       </div>
 
-      <div className="prose prose-sm max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100">
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-          {msg.content}
-        </ReactMarkdown>
-      </div>
+      {msg.thought && (
+        <details className="mb-4 bg-gray-50 border border-gray-200 rounded-lg p-3 text-xs group">
+          <summary className="font-semibold text-gray-600 cursor-pointer flex items-center gap-1.5 select-none hover:text-gray-900">
+            <Brain className="w-3.5 h-3.5 text-purple-500" />
+            <span>Thinking Process</span>
+          </summary>
+          <div className="mt-2 text-gray-600 whitespace-pre-wrap font-sans border-t border-gray-200 pt-2 text-xs leading-relaxed">
+            {msg.thought}
+          </div>
+        </details>
+      )}
+
+      {msg.content && (
+        <div className="prose prose-sm max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            {msg.content}
+          </ReactMarkdown>
+        </div>
+      )}
 
       {msg.tool_call && (
         <div className="mt-4 p-4 bg-gray-900 rounded-lg text-xs">

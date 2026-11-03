@@ -1,6 +1,6 @@
 import { ChatDetail } from "./types";
 
-const API_BASE = "http://localhost:7396";
+const API_BASE = typeof window !== "undefined" ? window.location.origin : "http://localhost:7396";
 
 export interface ChatInfo {
   name: string;

@@ -28,16 +28,18 @@ async def get_messages(db_path):
                 msg = {'idx': idx, 'type': step_type}
                 
                 if step.HasField('user_message'):
-                    content = step.user_message.text_content_2 or step.user_message.nested_content_3.raw_text
+                    content = step.user_message.text_content_2 or (
+                        step.user_message.nested_content_3.raw_text if step.user_message.HasField('nested_content_3') else ""
+                    )
                     msg['role'] = 'USER'
                     msg['content'] = content
                     messages.append(msg)
                     
                 elif step.HasField('assistant_message'):
                     msg['role'] = 'ASSISTANT'
-                    content = ""
-                    if step.assistant_message.text_content:
-                        content += step.assistant_message.text_content
+                    content = step.assistant_message.text_content or step.assistant_message.text_content_alt or ""
+                    if step.assistant_message.thought:
+                        msg['thought'] = step.assistant_message.thought
                     
                     if step.assistant_message.HasField('tool_directive'):
                         td = step.assistant_message.tool_directive
@@ -54,10 +56,29 @@ async def get_messages(db_path):
                     msg['content'] = content
                     messages.append(msg)
                         
+                elif step.HasField('tool_execution'):
+                    msg['role'] = 'OBSERVATION'
+                    te = step.tool_execution
+                    content = ""
+                    if te.HasField('result'):
+                        content = te.result.content
+                        if not content and te.result.HasField('info'):
+                            content = te.result.info.status_desc
+                        if not content and te.result.file_path:
+                            content = f"(Saved to {te.result.file_path})"
+                    msg['content'] = content
+                    messages.append(msg)
+
                 elif step.HasField('tool_output'):
                     msg['role'] = 'OBSERVATION'
                     msg['content'] = step.tool_output.content
                     msg['key'] = step.tool_output.key
+                    messages.append(msg)
+
+                elif step.HasField('system_notification'):
+                    msg['role'] = 'SYSTEM'
+                    msg['content'] = step.system_notification.message
+                    msg['notification_type'] = step.system_notification.notification_type
                     messages.append(msg)
     return messages
 

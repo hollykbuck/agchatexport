@@ -227,6 +227,12 @@ func getMessages(dbPath string) ([]map[string]interface{}, error) {
 		} else if step.AssistantMessage != nil {
 			msg["role"] = "ASSISTANT"
 			content := step.AssistantMessage.TextContent
+			if content == "" {
+				content = step.AssistantMessage.TextContentAlt
+			}
+			if step.AssistantMessage.Thought != "" {
+				msg["thought"] = step.AssistantMessage.Thought
+			}
 			if step.AssistantMessage.ToolDirective != nil {
 				td := step.AssistantMessage.ToolDirective
 				toolCall := map[string]interface{}{
@@ -242,10 +248,29 @@ func getMessages(dbPath string) ([]map[string]interface{}, error) {
 			}
 			msg["content"] = content
 			messages = append(messages, msg)
+		} else if step.ToolExecution != nil {
+			msg["role"] = "OBSERVATION"
+			content := ""
+			if step.ToolExecution.Result != nil {
+				content = step.ToolExecution.Result.Content
+				if content == "" && step.ToolExecution.Result.Info != nil {
+					content = step.ToolExecution.Result.Info.StatusDesc
+				}
+				if content == "" && step.ToolExecution.Result.FilePath != "" {
+					content = fmt.Sprintf("(Saved to %s)", step.ToolExecution.Result.FilePath)
+				}
+			}
+			msg["content"] = content
+			messages = append(messages, msg)
 		} else if step.ToolOutput != nil {
 			msg["role"] = "OBSERVATION"
 			msg["content"] = step.ToolOutput.Content
 			msg["key"] = step.ToolOutput.Key
+			messages = append(messages, msg)
+		} else if step.SystemNotification != nil {
+			msg["role"] = "SYSTEM"
+			msg["content"] = step.SystemNotification.Message
+			msg["notification_type"] = step.SystemNotification.NotificationType
 			messages = append(messages, msg)
 		}
 	}

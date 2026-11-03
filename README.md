@@ -20,13 +20,13 @@ Please visit the [Releases](https://github.com/hollykbuck/agchatexport/releases)
 
 ```bash
 # Basic run (default port 7396)
-./agchatexport
+./dist/agchatexport
 
 # Specify database and brain artifact directories
-./agchatexport --db-dir ~/.gemini/antigravity-cli/conversations --brain-dir ~/.gemini/antigravity-cli/brain
+./dist/agchatexport --db-dir ~/.gemini/antigravity-cli/conversations --brain-dir ~/.gemini/antigravity-cli/brain
 
 # Change listening port
-./agchatexport --port 8080
+./dist/agchatexport --port 8080
 ```
 
 Once running, access the viewer at `http://localhost:7396` in your browser.
@@ -51,13 +51,13 @@ Once running, access the viewer at `http://localhost:7396` in your browser.
 
 2. **Compile Go Server**:
    ```bash
-   go build -o agchatexport main.go
+   go build -o dist/agchatexport main.go
    ```
 
 ### Check Build Info
 
 ```bash
-./agchatexport -version
+./dist/agchatexport -version
 ```
 
 ## Project Structure

@@ -11,9 +11,11 @@ export interface ToolCall {
 export interface Message {
   idx: number;
   type: number;
-  role: 'USER' | 'ASSISTANT' | 'OBSERVATION';
+  role: 'USER' | 'ASSISTANT' | 'OBSERVATION' | 'SYSTEM';
   content: string;
+  thought?: string;
   key?: string;
+  notification_type?: string;
   tool_call?: ToolCall;
 }
 
@@ -24,4 +26,3 @@ export interface ChatDetail {
   artifacts: string[];
   path?: string;
 }
-

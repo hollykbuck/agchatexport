@@ -50,6 +50,7 @@ message UserMessage {
 
 message AssistantMessage {
     string text_content = 1;
+    string thought = 3;
     string bot_id = 6;
     message ToolDirective {
         string call_id = 1;
@@ -57,13 +58,37 @@ message AssistantMessage {
         string args_json = 3;
     }
     ToolDirective tool_directive = 7;
-    string thought_8 = 8;
+    string text_content_alt = 8;
     int32 unknown_12 = 12;
+}
+
+message ToolExecution {
+    message Param {
+        string key = 1;
+        string value = 2;
+    }
+    repeated Param params = 1;
+
+    message ResultInfo {
+        string status_desc = 5;
+    }
+
+    message Result {
+        string content = 1;
+        ResultInfo info = 3;
+        string file_path = 7;
+    }
+    Result result = 2;
 }
 
 message ToolOutput {
     string key = 1;
     string content = 3;
+}
+
+message SystemNotification {
+    string message = 1;
+    string notification_type = 3;
 }
 
 message Step {
@@ -72,5 +97,7 @@ message Step {
     StepMetadata metadata = 5;
     UserMessage user_message = 19;
     AssistantMessage assistant_message = 20;
+    SystemNotification system_notification = 114;
     ToolOutput tool_output = 133;
+    ToolExecution tool_execution = 140;
 }
