@@ -19,10 +19,18 @@ export interface Message {
   tool_call?: ToolCall;
 }
 
+export interface ArtifactItem {
+  path: string;
+  name: string;
+  size: number;
+  mod_time: number;
+  category: 'artifact' | 'scratch' | 'log';
+}
+
 export interface ChatDetail {
   db_name: string;
   db_uuid: string;
   messages: Message[];
-  artifacts: string[];
+  artifacts: (ArtifactItem | string)[];
   path?: string;
 }

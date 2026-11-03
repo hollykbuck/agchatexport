@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -284,20 +285,63 @@ func getMessages(dbPath string) ([]map[string]interface{}, error) {
 	return messages, nil
 }
 
-func getArtifacts(brainDir, dbUUID string) []string {
+type ArtifactItem struct {
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	ModTime  int64  `json:"mod_time"`
+	Category string `json:"category"`
+}
+
+func getArtifacts(brainDir, dbUUID string) []ArtifactItem {
 	brainPath := filepath.Join(brainDir, dbUUID)
-	var artifacts []string
+	var items []ArtifactItem
+	if _, err := os.Stat(brainPath); os.IsNotExist(err) {
+		return items
+	}
+
 	filepath.Walk(brainPath, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return nil
 		}
 		rel, err := filepath.Rel(brainPath, path)
-		if err == nil {
-			artifacts = append(artifacts, rel)
+		if err != nil {
+			return nil
 		}
+
+		// Filter out internal noisy step outputs, messages, and chunk files
+		if strings.Contains(rel, ".system_generated/steps") ||
+			strings.Contains(rel, ".system_generated/messages") ||
+			strings.Contains(rel, "chunks/") {
+			return nil
+		}
+
+		category := "artifact"
+		if strings.HasPrefix(rel, "scratch/") || strings.HasPrefix(rel, "scratch\\") {
+			category = "scratch"
+		} else if strings.HasPrefix(rel, ".system_generated/") {
+			category = "log"
+		}
+
+		items = append(items, ArtifactItem{
+			Path:     rel,
+			Name:     filepath.Base(rel),
+			Size:     info.Size(),
+			ModTime:  info.ModTime().Unix(),
+			Category: category,
+		})
 		return nil
 	})
-	return artifacts
+
+	catOrder := map[string]int{"artifact": 0, "scratch": 1, "log": 2}
+	sort.Slice(items, func(i, j int) bool {
+		if catOrder[items[i].Category] != catOrder[items[j].Category] {
+			return catOrder[items[i].Category] < catOrder[items[j].Category]
+		}
+		return items[i].ModTime > items[j].ModTime
+	})
+
+	return items
 }
 
 func apiViewArtifact(w http.ResponseWriter, r *http.Request) {
@@ -317,7 +361,23 @@ func apiViewArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	ext := strings.ToLower(filepath.Ext(fullPath))
+	contentType := mime.TypeByExtension(ext)
+	if contentType == "" {
+		switch ext {
+		case ".md":
+			contentType = "text/markdown; charset=utf-8"
+		case ".json", ".jsonl":
+			contentType = "application/json; charset=utf-8"
+		case ".log", ".txt":
+			contentType = "text/plain; charset=utf-8"
+		case ".py", ".sh", ".bash", ".go", ".rs", ".ts", ".js":
+			contentType = "text/plain; charset=utf-8"
+		default:
+			contentType = "text/plain; charset=utf-8"
+		}
+	}
+	w.Header().Set("Content-Type", contentType)
 	io.Copy(w, f)
 }
 

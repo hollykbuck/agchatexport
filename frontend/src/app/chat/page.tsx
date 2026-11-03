@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { getChatDetail, getArtifactUrl } from "@/lib/api";
-import { ChatDetail, Message, ToolCall } from "@/lib/types";
+import { ChatDetail, Message, ToolCall, ArtifactItem } from "@/lib/types";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { 
@@ -30,7 +30,11 @@ import {
   Copy,
   Check,
   FileEdit,
-  FilePlus
+  FilePlus,
+  Image as ImageIcon,
+  File,
+  Layers,
+  ChevronDown
 } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -39,12 +43,61 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 B";
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${(bytes / Math.pow(k, i)).toFixed(i === 0 ? 0 : 1)} ${sizes[i]}`;
+}
+
+function normalizeArtifact(art: ArtifactItem | string): ArtifactItem {
+  if (typeof art === "object" && art !== null && "path" in art) {
+    return art;
+  }
+  const str = String(art);
+  const name = str.split("/").pop() || str;
+  let category: "artifact" | "scratch" | "log" = "artifact";
+  if (str.startsWith("scratch/") || str.startsWith("scratch\\")) {
+    category = "scratch";
+  } else if (str.startsWith(".system_generated/")) {
+    category = "log";
+  }
+  return {
+    path: str,
+    name,
+    size: 0,
+    mod_time: 0,
+    category,
+  };
+}
+
+function getArtifactIcon(path: string) {
+  const ext = path.split(".").pop()?.toLowerCase() || "";
+  if (["png", "jpg", "jpeg", "gif", "svg", "webp", "ico"].includes(ext)) {
+    return <ImageIcon className="w-4 h-4 text-purple-500 shrink-0" />;
+  }
+  if (["md", "markdown"].includes(ext)) {
+    return <FileText className="w-4 h-4 text-blue-500 shrink-0" />;
+  }
+  if (["json", "jsonl"].includes(ext)) {
+    return <FileJson className="w-4 h-4 text-amber-500 shrink-0" />;
+  }
+  if (["py", "sh", "bash", "js", "ts", "tsx", "jsx", "go", "rs", "cpp", "c", "html", "css"].includes(ext)) {
+    return <FileCode className="w-4 h-4 text-emerald-500 shrink-0" />;
+  }
+  return <File className="w-4 h-4 text-gray-400 shrink-0" />;
+}
+
 function ChatContent() {
   const searchParams = useSearchParams();
   const name = searchParams.get("name");
   const router = useRouter();
   const [data, setData] = useState<ChatDetail | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // Selected Artifact for drawer preview
+  const [selectedArtifact, setSelectedArtifact] = useState<ArtifactItem | null>(null);
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState("");
@@ -60,6 +113,16 @@ function ChatContent() {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && selectedArtifact) {
+        setSelectedArtifact(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedArtifact]);
 
   useEffect(() => {
     if (name) {
@@ -190,6 +253,23 @@ function ChatContent() {
 
   const isFiltered = searchQuery.trim() !== "" || selectedRole !== "ALL";
 
+  const normalizedArtifacts = useMemo(() => {
+    if (!data?.artifacts) return [];
+    return data.artifacts.map(normalizeArtifact);
+  }, [data?.artifacts]);
+
+  const userArtifacts = useMemo(() => {
+    return normalizedArtifacts.filter((a) => a.category === "artifact");
+  }, [normalizedArtifacts]);
+
+  const scratchArtifacts = useMemo(() => {
+    return normalizedArtifacts.filter((a) => a.category === "scratch");
+  }, [normalizedArtifacts]);
+
+  const logArtifacts = useMemo(() => {
+    return normalizedArtifacts.filter((a) => a.category === "log");
+  }, [normalizedArtifacts]);
+
   const exportAsJSONL = () => {
     if (!data) return;
     const msgsToExport = isFiltered ? filteredMessages : data.messages;
@@ -297,26 +377,158 @@ function ChatContent() {
             </div>
           </div>
 
-          <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4 flex items-center">
-            <FileText className="w-4 h-4 mr-2" />
-            Artifacts (Brain)
-          </h3>
-          <div className="space-y-2">
-            {data.artifacts.length === 0 ? (
-              <p className="text-sm text-gray-400 italic">No artifacts found</p>
-            ) : (
-              data.artifacts.map((art) => (
-                <a
-                  key={art}
-                  href={getArtifactUrl(data.db_uuid, art)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center p-2 text-sm text-gray-600 hover:bg-blue-50 hover:text-blue-700 rounded-lg transition-colors group"
-                >
-                  <span className="truncate flex-1">{art}</span>
-                  <ExternalLink className="w-3 h-3 ml-2 opacity-0 group-hover:opacity-100" />
-                </a>
-              ))
+          {/* Artifacts Header & Sections */}
+          <div className="space-y-5">
+            {/* User Artifacts */}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider flex items-center">
+                  <FileText className="w-3.5 h-3.5 mr-1.5 text-blue-500" />
+                  Artifacts
+                </h3>
+                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-gray-100 text-gray-500 font-medium">
+                  {userArtifacts.length}
+                </span>
+              </div>
+              <div className="space-y-1">
+                {userArtifacts.length === 0 ? (
+                  <p className="text-xs text-gray-400 italic py-1">No artifacts found</p>
+                ) : (
+                  userArtifacts.map((art) => (
+                    <div
+                      key={art.path}
+                      onClick={() => setSelectedArtifact(art)}
+                      className={cn(
+                        "flex items-center justify-between p-2 text-xs rounded-lg transition-all group cursor-pointer border border-transparent hover:border-gray-200 hover:bg-blue-50/70 hover:text-blue-900",
+                        selectedArtifact?.path === art.path ? "bg-blue-50 text-blue-800 border-blue-200 font-medium" : "text-gray-700"
+                      )}
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
+                        {getArtifactIcon(art.name)}
+                        <span className="truncate" title={art.name}>{art.name}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {art.size > 0 && (
+                          <span className="text-[10px] font-mono text-gray-400 group-hover:text-blue-600">
+                            {formatBytes(art.size)}
+                          </span>
+                        )}
+                        <a
+                          href={getArtifactUrl(data.db_uuid, art.path)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="opacity-0 group-hover:opacity-100 p-1 text-gray-400 hover:text-blue-700 rounded transition-opacity"
+                          title="Open raw file in new tab"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Scratch Files */}
+            {scratchArtifacts.length > 0 && (
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider flex items-center">
+                    <FileCode className="w-3.5 h-3.5 mr-1.5 text-emerald-500" />
+                    Scratch Files
+                  </h3>
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-emerald-50 text-emerald-700 font-medium border border-emerald-100">
+                    {scratchArtifacts.length}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {scratchArtifacts.map((art) => (
+                    <div
+                      key={art.path}
+                      onClick={() => setSelectedArtifact(art)}
+                      className={cn(
+                        "flex items-center justify-between p-2 text-xs rounded-lg transition-all group cursor-pointer border border-transparent hover:border-gray-200 hover:bg-emerald-50/60 hover:text-emerald-900",
+                        selectedArtifact?.path === art.path ? "bg-emerald-50 text-emerald-800 border-emerald-200 font-medium" : "text-gray-700"
+                      )}
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
+                        {getArtifactIcon(art.name)}
+                        <span className="truncate" title={art.path}>{art.name}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {art.size > 0 && (
+                          <span className="text-[10px] font-mono text-gray-400 group-hover:text-emerald-600">
+                            {formatBytes(art.size)}
+                          </span>
+                        )}
+                        <a
+                          href={getArtifactUrl(data.db_uuid, art.path)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="opacity-0 group-hover:opacity-100 p-1 text-gray-400 hover:text-emerald-700 rounded transition-opacity"
+                          title="Open raw file in new tab"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* System Logs (Collapsible) */}
+            {logArtifacts.length > 0 && (
+              <details className="group border-t border-gray-100 pt-3">
+                <summary className="flex items-center justify-between cursor-pointer select-none text-xs font-semibold text-gray-400 uppercase tracking-wider hover:text-gray-600">
+                  <span className="flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-gray-400" />
+                    System Logs
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-gray-100 text-gray-500">
+                      {logArtifacts.length}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 text-gray-400 group-open:rotate-180 transition-transform" />
+                  </div>
+                </summary>
+                <div className="mt-2 space-y-1">
+                  {logArtifacts.map((art) => (
+                    <div
+                      key={art.path}
+                      onClick={() => setSelectedArtifact(art)}
+                      className={cn(
+                        "flex items-center justify-between p-1.5 text-xs rounded-lg transition-all group cursor-pointer border border-transparent hover:border-gray-200 hover:bg-gray-100 text-gray-600",
+                        selectedArtifact?.path === art.path ? "bg-gray-100 text-gray-900 border-gray-300 font-medium" : ""
+                      )}
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
+                        {getArtifactIcon(art.name)}
+                        <span className="truncate font-mono text-[11px]" title={art.path}>{art.name}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {art.size > 0 && (
+                          <span className="text-[10px] font-mono text-gray-400">
+                            {formatBytes(art.size)}
+                          </span>
+                        )}
+                        <a
+                          href={getArtifactUrl(data.db_uuid, art.path)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="opacity-0 group-hover:opacity-100 p-1 text-gray-400 hover:text-gray-700 rounded transition-opacity"
+                          title="Open raw file in new tab"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </details>
             )}
           </div>
         </div>
@@ -611,6 +823,13 @@ function ChatContent() {
           </div>
         </div>
       </main>
+
+      {/* Artifact Drawer Preview */}
+      <ArtifactDrawer
+        artifact={selectedArtifact}
+        uuid={data.db_uuid}
+        onClose={() => setSelectedArtifact(null)}
+      />
     </div>
   );
 }
@@ -1013,6 +1232,233 @@ function MessageBubble({
           KEY: {msg.key}
         </div>
       )}
+    </div>
+  );
+}
+
+function ArtifactDrawer({
+  artifact,
+  uuid,
+  onClose,
+}: {
+  artifact: ArtifactItem | null;
+  uuid: string;
+  onClose: () => void;
+}) {
+  const [content, setContent] = useState<string>("");
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"rendered" | "raw">("rendered");
+  const [copied, setCopied] = useState<boolean>(false);
+
+  const ext = artifact?.name.split(".").pop()?.toLowerCase() || "";
+  const isImage = ["png", "jpg", "jpeg", "gif", "svg", "webp", "ico"].includes(ext);
+  const isMarkdown = ["md", "markdown"].includes(ext);
+  const url = artifact ? getArtifactUrl(uuid, artifact.path) : "";
+
+  useEffect(() => {
+    if (!artifact) {
+      setContent("");
+      setError(null);
+      return;
+    }
+
+    // Reset viewMode to rendered on opening new markdown artifact
+    setViewMode("rendered");
+
+    if (isImage) {
+      setContent("");
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    fetch(url)
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`Failed to load file: HTTP ${res.status}`);
+        }
+        return res.text();
+      })
+      .then((text) => {
+        setContent(text);
+      })
+      .catch((err) => {
+        setError(err.message || "Failed to load artifact content");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [artifact, url, isImage]);
+
+  if (!artifact) return null;
+
+  const handleCopy = () => {
+    if (!content) return;
+    navigator.clipboard.writeText(content);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const getCategoryLabel = (category: string) => {
+    switch (category) {
+      case "artifact":
+        return { label: "Artifact", bg: "bg-blue-100 text-blue-700 border-blue-200" };
+      case "scratch":
+        return { label: "Scratch Script", bg: "bg-emerald-100 text-emerald-700 border-emerald-200" };
+      case "log":
+        return { label: "System Log", bg: "bg-amber-100 text-amber-700 border-amber-200" };
+      default:
+        return { label: "File", bg: "bg-gray-100 text-gray-700 border-gray-200" };
+    }
+  };
+
+  const catStyle = getCategoryLabel(artifact.category);
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-hidden flex justify-end">
+      {/* Backdrop */}
+      <div
+        className="fixed inset-0 bg-black/40 backdrop-blur-xs transition-opacity"
+        onClick={onClose}
+      />
+
+      {/* Drawer */}
+      <div className="relative w-full max-w-2xl lg:max-w-3xl xl:max-w-4xl bg-white h-full shadow-2xl flex flex-col z-10 border-l border-gray-200">
+        {/* Header */}
+        <div className="px-6 py-3.5 border-b border-gray-200 flex items-center justify-between gap-4 bg-white shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {getArtifactIcon(artifact.name)}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="font-semibold text-gray-900 text-sm md:text-base truncate" title={artifact.name}>
+                  {artifact.name}
+                </h2>
+                <span className={cn("text-[10px] px-2 py-0.5 rounded-full font-medium border shrink-0", catStyle.bg)}>
+                  {catStyle.label}
+                </span>
+                {artifact.size > 0 && (
+                  <span className="text-[11px] font-mono text-gray-400 shrink-0">
+                    {formatBytes(artifact.size)}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Action buttons */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isMarkdown && (
+              <div className="inline-flex rounded-lg bg-gray-100 p-0.5 text-xs font-medium mr-1">
+                <button
+                  onClick={() => setViewMode("rendered")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md transition-colors",
+                    viewMode === "rendered" ? "bg-white text-gray-900 shadow-xs font-semibold" : "text-gray-500 hover:text-gray-900"
+                  )}
+                >
+                  Preview
+                </button>
+                <button
+                  onClick={() => setViewMode("raw")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md transition-colors",
+                    viewMode === "raw" ? "bg-white text-gray-900 shadow-xs font-semibold" : "text-gray-500 hover:text-gray-900"
+                  )}
+                >
+                  Raw
+                </button>
+              </div>
+            )}
+
+            {!isImage && (
+              <button
+                onClick={handleCopy}
+                disabled={loading || !content}
+                className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-1 text-xs border border-gray-200 disabled:opacity-40"
+                title="Copy content"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
+              </button>
+            )}
+
+            <a
+              href={url}
+              download={artifact.name}
+              className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200"
+              title="Download file"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </a>
+
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200"
+              title="Open raw file in new tab"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+
+            <button
+              onClick={onClose}
+              className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors ml-1"
+              title="Close (Esc)"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Subheader info bar */}
+        <div className="px-6 py-1.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between text-xs font-mono text-gray-400">
+          <span className="truncate" title={artifact.path}>
+            {artifact.path}
+          </span>
+          {artifact.mod_time > 0 && (
+            <span className="shrink-0 text-gray-400 text-[11px] ml-2">
+              Modified: {new Date(artifact.mod_time * 1000).toLocaleString()}
+            </span>
+          )}
+        </div>
+
+        {/* Content Body */}
+        <div className="flex-1 overflow-y-auto">
+          {loading ? (
+            <div className="flex flex-col items-center justify-center h-64 text-gray-400 gap-3">
+              <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+              <span className="text-xs">Loading artifact...</span>
+            </div>
+          ) : error ? (
+            <div className="p-8 text-center text-red-500">
+              <p className="font-semibold text-sm mb-1">Failed to display artifact</p>
+              <p className="text-xs text-gray-500 font-mono">{error}</p>
+            </div>
+          ) : isImage ? (
+            <div className="p-6 flex items-center justify-center min-h-[400px] bg-gray-50/50">
+              <img
+                src={url}
+                alt={artifact.name}
+                className="max-w-full max-h-[75vh] object-contain rounded-lg border border-gray-200 shadow-sm"
+              />
+            </div>
+          ) : isMarkdown && viewMode === "rendered" ? (
+            <div className="p-8 prose prose-slate max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100 prose-table:border-collapse prose-th:bg-gray-100 prose-th:p-2.5 prose-td:p-2.5 prose-td:border prose-td:border-gray-200 break-words">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {content}
+              </ReactMarkdown>
+            </div>
+          ) : (
+            <div className="p-4 bg-gray-950 text-gray-100 min-h-full font-mono text-xs overflow-x-auto leading-relaxed select-text">
+              <pre className="whitespace-pre-wrap">{content}</pre>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

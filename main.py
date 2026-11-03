@@ -84,14 +84,33 @@ async def get_messages(db_path):
 
 def get_artifacts(brain_dir, db_uuid):
     brain_path = os.path.join(brain_dir, db_uuid)
-    artifacts = []
+    items = []
     if os.path.exists(brain_path):
         for root, dirs, files in os.walk(brain_path):
             for file in files:
                 full_path = os.path.join(root, file)
-                rel_path = os.path.relpath(full_path, brain_path)
-                artifacts.append(rel_path)
-    return artifacts
+                rel = os.path.relpath(full_path, brain_path)
+                if ".system_generated/steps" in rel or ".system_generated/messages" in rel or "chunks/" in rel:
+                    continue
+                category = "artifact"
+                if rel.startswith("scratch/") or rel.startswith("scratch\\"):
+                    category = "scratch"
+                elif rel.startswith(".system_generated/"):
+                    category = "log"
+                try:
+                    stat = os.stat(full_path)
+                    items.append({
+                        "path": rel,
+                        "name": file,
+                        "size": stat.st_size,
+                        "mod_time": int(stat.st_mtime),
+                        "category": category
+                    })
+                except Exception:
+                    pass
+    cat_order = {"artifact": 0, "scratch": 1, "log": 2}
+    items.sort(key=lambda x: (cat_order.get(x["category"], 9), -x["mod_time"]))
+    return items
 
 def decode_varint_backward(blob, pos):
     if pos <= 0:
