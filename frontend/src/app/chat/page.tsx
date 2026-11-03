@@ -26,7 +26,9 @@ import {
   ChevronsLeft,
   ChevronsRight,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  Copy,
+  Check
 } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -583,6 +585,41 @@ export default function ChatPage() {
   );
 }
 
+function ObservationContent({ content }: { content: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(content);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="relative group">
+      <button
+        onClick={handleCopy}
+        className="absolute top-2.5 right-2.5 p-1.5 rounded-lg bg-gray-800/80 hover:bg-gray-700 text-gray-400 hover:text-white transition-opacity opacity-0 group-hover:opacity-100 flex items-center gap-1 text-[11px] shadow-sm z-10"
+        title="Copy output"
+      >
+        {copied ? (
+          <>
+            <Check className="w-3.5 h-3.5 text-green-400" />
+            <span className="text-green-400 font-sans">Copied</span>
+          </>
+        ) : (
+          <>
+            <Copy className="w-3.5 h-3.5" />
+            <span className="font-sans">Copy</span>
+          </>
+        )}
+      </button>
+      <pre className="whitespace-pre-wrap break-words font-mono text-xs bg-gray-950 text-gray-100 p-4 rounded-xl overflow-x-auto leading-relaxed border border-gray-800/80 max-h-[600px] overflow-y-auto">
+        {content}
+      </pre>
+    </div>
+  );
+}
+
 function MessageBubble({ msg }: { msg: Message }) {
   const isUser = msg.role === "USER";
   const isAssistant = msg.role === "ASSISTANT";
@@ -594,7 +631,7 @@ function MessageBubble({ msg }: { msg: Message }) {
       "p-6 rounded-2xl shadow-sm border",
       isUser && "bg-blue-50 border-blue-100 ml-8 md:ml-12",
       isAssistant && "bg-white border-gray-100 mr-8 md:mr-12",
-      isObservation && "bg-gray-100 border-gray-200 font-mono text-sm mx-4 md:mx-6",
+      isObservation && "bg-gray-50 border-gray-200 font-mono text-sm mx-4 md:mx-6",
       isSystem && "bg-amber-50 border-amber-200 text-amber-900 text-xs mx-6 md:mx-10"
     )}>
       <div className="flex items-center gap-2 mb-3 text-xs font-bold uppercase tracking-wider text-gray-400">
@@ -623,11 +660,19 @@ function MessageBubble({ msg }: { msg: Message }) {
       )}
 
       {msg.content && (
-        <div className="prose prose-sm max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100 break-words">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+        isObservation ? (
+          <ObservationContent content={msg.content} />
+        ) : isSystem ? (
+          <pre className="whitespace-pre-wrap break-words font-mono text-xs bg-amber-100/70 text-amber-950 p-3.5 rounded-xl border border-amber-200 overflow-x-auto leading-relaxed">
             {msg.content}
-          </ReactMarkdown>
-        </div>
+          </pre>
+        ) : (
+          <div className="prose prose-sm max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100 break-words whitespace-pre-wrap">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+              {msg.content}
+            </ReactMarkdown>
+          </div>
+        )
       )}
 
       {msg.tool_call && (
@@ -636,7 +681,7 @@ function MessageBubble({ msg }: { msg: Message }) {
             <Cpu className="w-4 h-4" />
             <span>PLANNING ACTION: {msg.tool_call.tool_name}</span>
           </div>
-          <pre className="text-gray-300 overflow-x-auto">
+          <pre className="text-gray-300 overflow-x-auto whitespace-pre-wrap break-words">
             {JSON.stringify(msg.tool_call.args || msg.tool_call.args_raw, null, 2)}
           </pre>
         </div>
