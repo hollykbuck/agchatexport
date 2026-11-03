@@ -85,7 +85,7 @@ func main() {
 			return
 		}
 
-		path := strings.TrimPrefix(r.URL.Path, "/")
+		path := strings.Trim(r.URL.Path, "/")
 		if path == "" {
 			path = "index.html"
 		} else if path == "chat" {
@@ -93,8 +93,14 @@ func main() {
 		}
 
 		// Try to serve the file from embedded FS
-		_, err := fs.Stat(frontendFS, path)
-		if err == nil {
+		if fi, err := fs.Stat(frontendFS, path); err == nil && !fi.IsDir() {
+			r.URL.Path = "/" + path
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+
+		if fi, err := fs.Stat(frontendFS, path+".html"); err == nil && !fi.IsDir() {
+			r.URL.Path = "/" + path + ".html"
 			fileServer.ServeHTTP(w, r)
 			return
 		}
