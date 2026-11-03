@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { getChatDetail, getArtifactUrl } from "@/lib/api";
-import { ChatDetail, Message } from "@/lib/types";
+import { ChatDetail, Message, ToolCall } from "@/lib/types";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { 
@@ -28,7 +28,9 @@ import {
   ArrowUp,
   ArrowDown,
   Copy,
-  Check
+  Check,
+  FileEdit,
+  FilePlus
 } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -52,6 +54,9 @@ function ChatContent() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(50); // 25, 50, 100, 200, 0 = All
   const [jumpPageInput, setJumpPageInput] = useState<string>("");
+
+  // Global Tool View Mode state: "visual" or "json"
+  const [defaultToolViewMode, setDefaultToolViewMode] = useState<"visual" | "json">("visual");
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -361,6 +366,35 @@ function ChatContent() {
                 </select>
               </div>
 
+              {/* Global tool view toggle */}
+              <div className="flex items-center gap-1.5 text-xs text-gray-500 shrink-0">
+                <span className="whitespace-nowrap hidden sm:inline">Tool view:</span>
+                <div className="inline-flex rounded-lg bg-gray-100 p-0.5 border border-gray-200">
+                  <button
+                    onClick={() => setDefaultToolViewMode("visual")}
+                    className={cn(
+                      "px-2 py-1 rounded-md text-xs font-medium transition-all",
+                      defaultToolViewMode === "visual"
+                        ? "bg-white text-gray-900 shadow-sm"
+                        : "text-gray-500 hover:text-gray-900"
+                    )}
+                  >
+                    Visual
+                  </button>
+                  <button
+                    onClick={() => setDefaultToolViewMode("json")}
+                    className={cn(
+                      "px-2 py-1 rounded-md text-xs font-medium transition-all",
+                      defaultToolViewMode === "json"
+                        ? "bg-white text-gray-900 shadow-sm"
+                        : "text-gray-500 hover:text-gray-900"
+                    )}
+                  >
+                    Raw JSON
+                  </button>
+                </div>
+              </div>
+
               {/* Scroll buttons */}
               <div className="flex items-center gap-1 border-l border-gray-200 pl-2 shrink-0">
                 <button
@@ -531,7 +565,11 @@ function ChatContent() {
             ) : (
               <div className="space-y-6">
                 {paginatedMessages.map((msg) => (
-                  <MessageBubble key={msg.idx} msg={msg} />
+                  <MessageBubble
+                    key={msg.idx}
+                    msg={msg}
+                    globalToolMode={defaultToolViewMode}
+                  />
                 ))}
               </div>
             )}
@@ -620,7 +658,295 @@ function ObservationContent({ content }: { content: string }) {
   );
 }
 
-function MessageBubble({ msg }: { msg: Message }) {
+function ToolCallView({
+  toolCall,
+  globalMode = "visual"
+}: {
+  toolCall: ToolCall;
+  globalMode?: "visual" | "json";
+}) {
+  const [localMode, setLocalMode] = useState<"visual" | "json" | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const activeMode = localMode ?? globalMode;
+  const args = toolCall.args || {};
+  const toolName = toolCall.tool_name;
+
+  const rawJsonString = useMemo(() => {
+    return JSON.stringify(args || toolCall.args_raw, null, 2);
+  }, [args, toolCall.args_raw]);
+
+  const getArg = (key: string): string => {
+    if (!args || typeof args !== "object") return "";
+    return args[key] || args[key.toLowerCase()] || args[key.toUpperCase()] || "";
+  };
+
+  const handleCopy = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const renderModeSwitcher = () => (
+    <div className="inline-flex rounded-lg bg-gray-800 p-0.5 border border-gray-700/80 shrink-0">
+      <button
+        onClick={() => setLocalMode("visual")}
+        className={cn(
+          "px-2 py-0.5 rounded text-[11px] font-medium transition-all",
+          activeMode === "visual"
+            ? "bg-blue-600 text-white shadow-sm"
+            : "text-gray-400 hover:text-gray-200"
+        )}
+      >
+        {toolName === "edit_file" ? "Diff" : "Visual"}
+      </button>
+      <button
+        onClick={() => setLocalMode("json")}
+        className={cn(
+          "px-2 py-0.5 rounded text-[11px] font-medium transition-all",
+          activeMode === "json"
+            ? "bg-blue-600 text-white shadow-sm"
+            : "text-gray-400 hover:text-gray-200"
+        )}
+      >
+        Raw JSON
+      </button>
+    </div>
+  );
+
+  // If in Raw JSON mode
+  if (activeMode === "json") {
+    return (
+      <div className="mt-4 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-mono text-blue-400 truncate min-w-0">
+            <Cpu className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-semibold text-gray-200 truncate">{toolName}</span>
+            <span className="text-gray-400 text-[11px] font-mono hidden sm:inline">
+              (Raw JSON)
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => handleCopy(rawJsonString)}
+              className="p-1 text-gray-400 hover:text-gray-200 transition-colors"
+              title="Copy JSON"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+            {renderModeSwitcher()}
+          </div>
+        </div>
+        <pre className="p-4 font-mono text-xs text-gray-300 max-h-[500px] overflow-y-auto overflow-x-auto whitespace-pre-wrap break-all leading-relaxed bg-gray-950">
+          {rawJsonString}
+        </pre>
+      </div>
+    );
+  }
+
+  // Visual: edit_file
+  if (toolName === "edit_file" && typeof args === "object") {
+    const path = getArg("Path");
+    const target = getArg("Target");
+    const replacement = getArg("Replacement");
+    const filename = path ? path.split("/").pop() || path : "File";
+
+    const targetLines = target ? target.split("\n") : [];
+    const replacementLines = replacement ? replacement.split("\n") : [];
+
+    return (
+      <div className="mt-4 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 truncate min-w-0">
+            <FileEdit className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="font-semibold text-gray-200 truncate">{filename}</span>
+            <span className="text-gray-400 font-mono text-[11px] truncate hidden sm:inline" title={path}>
+              {path}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => handleCopy(replacement || target)}
+              className="p-1 text-gray-400 hover:text-gray-200 transition-colors"
+              title="Copy replacement"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+            {renderModeSwitcher()}
+          </div>
+        </div>
+
+        <div className="max-h-[500px] overflow-y-auto divide-y divide-gray-900 font-mono text-xs">
+          {targetLines.length > 0 ? (
+            <div className="bg-red-950/25 py-1">
+              <div className="text-[10px] font-bold text-red-400/80 px-4 py-0.5 uppercase tracking-wider select-none">
+                Original (Target)
+              </div>
+              {targetLines.map((line: string, i: number) => (
+                <div key={i} className="px-4 py-0.5 text-red-300 hover:bg-red-950/40 flex items-start">
+                  <span className="w-4 text-red-500/60 select-none mr-2 text-right shrink-0">-</span>
+                  <span className="whitespace-pre-wrap break-all flex-1">{line || " "}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="px-4 py-1.5 text-gray-500 italic text-[11px]">No target snippet (insert only)</div>
+          )}
+
+          {replacementLines.length > 0 ? (
+            <div className="bg-green-950/25 py-1">
+              <div className="text-[10px] font-bold text-green-400/80 px-4 py-0.5 uppercase tracking-wider select-none">
+                Replacement
+              </div>
+              {replacementLines.map((line: string, i: number) => (
+                <div key={i} className="px-4 py-0.5 text-green-300 hover:bg-green-950/40 flex items-start">
+                  <span className="w-4 text-green-500/60 select-none mr-2 text-right shrink-0">+</span>
+                  <span className="whitespace-pre-wrap break-all flex-1">{line || " "}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="px-4 py-1.5 text-red-400/80 italic text-[11px]">Deleted (empty replacement)</div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Visual: write_file
+  if (toolName === "write_file" && typeof args === "object") {
+    const path = getArg("Path");
+    const content = getArg("Content");
+    const overwrite = args.Overwrite || args.overwrite;
+    const append = args.Append || args.append;
+    const filename = path ? path.split("/").pop() || path : "File";
+
+    return (
+      <div className="mt-4 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 truncate min-w-0">
+            <FilePlus className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="font-semibold text-gray-200 truncate">{filename}</span>
+            {overwrite && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-950 text-amber-400 border border-amber-800 font-mono">
+                overwrite
+              </span>
+            )}
+            {append && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-blue-950 text-blue-400 border border-blue-800 font-mono">
+                append
+              </span>
+            )}
+            <span className="text-gray-400 font-mono text-[11px] truncate hidden sm:inline" title={path}>
+              {path}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => handleCopy(content)}
+              className="p-1 text-gray-400 hover:text-gray-200 transition-colors"
+              title="Copy content"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+            {renderModeSwitcher()}
+          </div>
+        </div>
+        <pre className="p-4 font-mono text-xs text-gray-300 max-h-[400px] overflow-y-auto overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">
+          {content}
+        </pre>
+      </div>
+    );
+  }
+
+  // Visual: run_command
+  if (toolName === "run_command" && typeof args === "object") {
+    const cmd = getArg("CommandLine");
+    const summary = getArg("toolSummary");
+
+    return (
+      <div className="mt-4 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden text-xs">
+        <div className="px-4 py-2 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-mono text-blue-400 truncate min-w-0">
+            <Terminal className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-semibold text-gray-300">EXECUTE COMMAND</span>
+            {summary && (
+              <span className="text-gray-400 text-[11px] font-sans truncate">
+                — {summary}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => handleCopy(cmd)}
+              className="p-1 text-gray-400 hover:text-gray-200 transition-colors"
+              title="Copy command"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+            {renderModeSwitcher()}
+          </div>
+        </div>
+        <div className="p-3.5 font-mono text-xs flex items-start gap-2.5 bg-gray-950">
+          <span className="text-emerald-400 select-none font-bold">$</span>
+          <span className="text-gray-100 flex-1 whitespace-pre-wrap break-all leading-relaxed">{cmd}</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Visual: read_file
+  if (toolName === "read_file" && typeof args === "object") {
+    const path = getArg("Path");
+    const startLine = args.StartLine || args.start_line;
+    const endLine = args.EndLine || args.end_line;
+    const filename = path ? path.split("/").pop() || path : "File";
+
+    return (
+      <div className="mt-4 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 truncate min-w-0">
+            <FileText className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span className="font-semibold text-gray-200 truncate">{filename}</span>
+            {(startLine || endLine) && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800 font-mono">
+                L{startLine || 1} - L{endLine || "end"}
+              </span>
+            )}
+            <span className="text-gray-400 font-mono text-[11px] truncate hidden sm:inline" title={path}>
+              {path}
+            </span>
+          </div>
+          {renderModeSwitcher()}
+        </div>
+      </div>
+    );
+  }
+
+  // Visual: Default fallback
+  return (
+    <div className="mt-4 p-4 bg-gray-900 rounded-xl border border-gray-800 text-xs">
+      <div className="flex items-center justify-between gap-2 mb-2 font-mono">
+        <div className="flex items-center gap-2 text-blue-400">
+          <Cpu className="w-4 h-4" />
+          <span>ACTION: {toolName}</span>
+        </div>
+        {renderModeSwitcher()}
+      </div>
+      <pre className="text-gray-300 overflow-x-auto whitespace-pre-wrap break-words bg-gray-950 p-3 rounded-lg border border-gray-800/80">
+        {rawJsonString}
+      </pre>
+    </div>
+  );
+}
+
+function MessageBubble({
+  msg,
+  globalToolMode = "visual"
+}: {
+  msg: Message;
+  globalToolMode?: "visual" | "json";
+}) {
   const isUser = msg.role === "USER";
   const isAssistant = msg.role === "ASSISTANT";
   const isObservation = msg.role === "OBSERVATION";
@@ -676,15 +1002,10 @@ function MessageBubble({ msg }: { msg: Message }) {
       )}
 
       {msg.tool_call && (
-        <div className="mt-4 p-4 bg-gray-900 rounded-lg text-xs">
-          <div className="flex items-center gap-2 text-blue-400 mb-2 font-mono">
-            <Cpu className="w-4 h-4" />
-            <span>PLANNING ACTION: {msg.tool_call.tool_name}</span>
-          </div>
-          <pre className="text-gray-300 overflow-x-auto whitespace-pre-wrap break-words">
-            {JSON.stringify(msg.tool_call.args || msg.tool_call.args_raw, null, 2)}
-          </pre>
-        </div>
+        <ToolCallView
+          toolCall={msg.tool_call}
+          globalMode={globalToolMode}
+        />
       )}
 
       {isObservation && msg.key && (
