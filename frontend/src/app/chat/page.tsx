@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, Suspense } from "react";
+import { useEffect, useState, useMemo, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { getChatDetail, getArtifactUrl } from "@/lib/api";
 import { ChatDetail, Message } from "@/lib/types";
@@ -18,7 +18,15 @@ import {
   FileJson,
   FileCode,
   Brain,
-  Bell
+  Bell,
+  Search,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  ArrowUp,
+  ArrowDown
 } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -34,6 +42,18 @@ function ChatContent() {
   const [data, setData] = useState<ChatDetail | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Search & Filter state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedRole, setSelectedRole] = useState<string>("ALL");
+
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(50); // 25, 50, 100, 200, 0 = All
+  const [jumpPageInput, setJumpPageInput] = useState<string>("");
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (name) {
       getChatDetail(name)
@@ -41,6 +61,113 @@ function ChatContent() {
         .finally(() => setLoading(false));
     }
   }, [name]);
+
+  // Keyboard shortcut: Press "/" or Ctrl+F / Cmd+F to focus search input
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        (e.key === "/" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f")) &&
+        document.activeElement !== searchInputRef.current &&
+        !(document.activeElement instanceof HTMLInputElement) &&
+        !(document.activeElement instanceof HTMLTextAreaElement)
+      ) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  const scrollToTop = () => {
+    messagesContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const scrollToBottom = () => {
+    if (messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTo({
+        top: messagesContainerRef.current.scrollHeight,
+        behavior: "smooth"
+      });
+    }
+  };
+
+  // Filter messages based on search query & selected role
+  const filteredMessages = useMemo(() => {
+    if (!data) return [];
+    const q = searchQuery.trim().toLowerCase();
+
+    return data.messages.filter((msg) => {
+      if (selectedRole !== "ALL" && msg.role !== selectedRole) {
+        return false;
+      }
+
+      if (!q) return true;
+
+      // Match step index (e.g. 12, #12, step 12)
+      if (
+        String(msg.idx) === q ||
+        `#${msg.idx}` === q ||
+        `step ${msg.idx}` === q
+      ) {
+        return true;
+      }
+
+      // Match content
+      if (msg.content && msg.content.toLowerCase().includes(q)) {
+        return true;
+      }
+
+      // Match thought / reasoning
+      if (msg.thought && msg.thought.toLowerCase().includes(q)) {
+        return true;
+      }
+
+      // Match tool calls
+      if (msg.tool_call) {
+        if (msg.tool_call.tool_name.toLowerCase().includes(q)) return true;
+        if (msg.tool_call.args && JSON.stringify(msg.tool_call.args).toLowerCase().includes(q)) return true;
+        if (msg.tool_call.args_raw && msg.tool_call.args_raw.toLowerCase().includes(q)) return true;
+      }
+
+      // Match key / notification_type
+      if (msg.key && msg.key.toLowerCase().includes(q)) return true;
+      if (msg.notification_type && msg.notification_type.toLowerCase().includes(q)) return true;
+
+      return false;
+    });
+  }, [data, searchQuery, selectedRole]);
+
+  // Compute counts per role
+  const roleCounts = useMemo(() => {
+    const counts = { ALL: 0, USER: 0, ASSISTANT: 0, OBSERVATION: 0, SYSTEM: 0 };
+    if (!data) return counts;
+    counts.ALL = data.messages.length;
+    for (const m of data.messages) {
+      if (m.role in counts) {
+        counts[m.role as keyof typeof counts]++;
+      }
+    }
+    return counts;
+  }, [data]);
+
+  // Reset to page 1 whenever filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, selectedRole, pageSize]);
+
+  // Pagination calculation
+  const totalItems = filteredMessages.length;
+  const isAll = pageSize === 0;
+  const totalPages = isAll ? 1 : Math.max(1, Math.ceil(totalItems / pageSize));
+  const validCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
+
+  const paginatedMessages = useMemo(() => {
+    if (isAll) return filteredMessages;
+    const start = (validCurrentPage - 1) * pageSize;
+    return filteredMessages.slice(start, start + pageSize);
+  }, [filteredMessages, isAll, validCurrentPage, pageSize]);
 
   const downloadFile = (content: string, filename: string, contentType: string) => {
     const blob = new Blob([content], { type: contentType });
@@ -54,9 +181,12 @@ function ChatContent() {
     URL.revokeObjectURL(url);
   };
 
+  const isFiltered = searchQuery.trim() !== "" || selectedRole !== "ALL";
+
   const exportAsJSONL = () => {
     if (!data) return;
-    const jsonl = data.messages
+    const msgsToExport = isFiltered ? filteredMessages : data.messages;
+    const jsonl = msgsToExport
       .map(msg => JSON.stringify({
         role: msg.role,
         content: msg.content,
@@ -70,8 +200,12 @@ function ChatContent() {
 
   const exportAsMarkdown = () => {
     if (!data) return;
+    const msgsToExport = isFiltered ? filteredMessages : data.messages;
     let md = `# Chat Export: ${data.db_name}\n\n`;
-    data.messages.forEach(msg => {
+    if (isFiltered) {
+      md += `> Filtered export: ${msgsToExport.length} of ${data.messages.length} messages\n\n`;
+    }
+    msgsToExport.forEach(msg => {
       md += `### ${msg.role} (Step ${msg.idx})\n\n`;
       if (msg.thought) {
         md += `> **Thinking**:\n> ${msg.thought.split("\n").join("\n> ")}\n\n`;
@@ -88,22 +222,22 @@ function ChatContent() {
     downloadFile(md, `${data.db_name}.md`, "text/markdown");
   };
 
-  if (!name) return <div>No database specified</div>;
+  if (!name) return <div className="p-8 text-gray-500">No database specified</div>;
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+      <div className="flex items-center justify-center min-h-screen bg-[#0b0f19]">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-cyan-400"></div>
       </div>
     );
   }
 
-  if (!data) return <div>Not found</div>;
+  if (!data) return <div className="p-8 text-gray-500">Session not found</div>;
 
   return (
-    <div className="flex h-screen bg-gray-50">
+    <div className="flex h-screen bg-gray-50 overflow-hidden">
       {/* Sidebar */}
-      <aside className="w-80 bg-white border-r border-gray-200 flex flex-col">
+      <aside className="w-80 bg-white border-r border-gray-200 flex flex-col shrink-0">
         <div className="p-6 border-b border-gray-100">
           <button 
             onClick={() => router.push("/")}
@@ -120,18 +254,27 @@ function ChatContent() {
               {data.path.replace(/^file:\/\//, "")}
             </p>
           )}
+          <div className="mt-3 flex items-center gap-2 text-xs text-gray-400 font-mono">
+            <span>{data.messages.length} Total Steps</span>
+            {isFiltered && (
+              <span className="text-blue-600 font-medium">
+                ({filteredMessages.length} matched)
+              </span>
+            )}
+          </div>
         </div>
         
         <div className="flex-1 overflow-y-auto p-6">
           <div className="mb-8">
-            <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4 flex items-center">
+            <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3 flex items-center">
               <Download className="w-4 h-4 mr-2" />
-              Export
+              Export {isFiltered ? "(Filtered)" : "(All)"}
             </h3>
             <div className="grid grid-cols-2 gap-2">
               <button 
                 onClick={exportAsJSONL}
                 className="flex items-center justify-center gap-2 p-2 text-xs font-medium bg-gray-50 text-gray-700 hover:bg-blue-50 hover:text-blue-700 rounded-lg border border-gray-200 transition-colors"
+                title={`Export ${isFiltered ? filteredMessages.length : data.messages.length} messages as JSONL`}
               >
                 <FileJson className="w-3.5 h-3.5" />
                 JSONL
@@ -139,6 +282,7 @@ function ChatContent() {
               <button 
                 onClick={exportAsMarkdown}
                 className="flex items-center justify-center gap-2 p-2 text-xs font-medium bg-gray-50 text-gray-700 hover:bg-blue-50 hover:text-blue-700 rounded-lg border border-gray-200 transition-colors"
+                title={`Export ${isFiltered ? filteredMessages.length : data.messages.length} messages as Markdown`}
               >
                 <FileCode className="w-3.5 h-3.5" />
                 Markdown
@@ -171,13 +315,259 @@ function ChatContent() {
         </div>
       </aside>
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-y-auto">
-        <div className="max-w-4xl mx-auto py-12 px-8">
-          <div className="space-y-8">
-            {data.messages.map((msg) => (
-              <MessageBubble key={msg.idx} msg={msg} />
-            ))}
+      {/* Main Content Area */}
+      <main className="flex-1 flex flex-col h-screen overflow-hidden">
+        {/* Sticky Control Bar (Search, Role Filters & Pagination) */}
+        <div className="bg-white border-b border-gray-200 px-6 py-3.5 shadow-sm z-10 shrink-0">
+          <div className="max-w-4xl mx-auto flex flex-col gap-3">
+            {/* Search Input, Page Size & Scroll Navigation */}
+            <div className="flex items-center gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  placeholder="Search in session (content, thinking, tool names, args, step #)... (Press '/' to focus)"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-9 py-2 bg-gray-50 hover:bg-gray-100/80 focus:bg-white border border-gray-200 rounded-xl text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                />
+                {searchQuery && (
+                  <button
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-200"
+                    title="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Page size dropdown */}
+              <div className="flex items-center gap-1.5 text-xs text-gray-500 shrink-0">
+                <span className="whitespace-nowrap">Page size:</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="bg-gray-50 border border-gray-200 text-gray-700 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium cursor-pointer"
+                >
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                  <option value={200}>200</option>
+                  <option value={0}>All</option>
+                </select>
+              </div>
+
+              {/* Scroll buttons */}
+              <div className="flex items-center gap-1 border-l border-gray-200 pl-2 shrink-0">
+                <button
+                  onClick={scrollToTop}
+                  title="Scroll to top"
+                  className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={scrollToBottom}
+                  title="Scroll to bottom"
+                  className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  <ArrowDown className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Filter Pills & Pagination Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-gray-100">
+              {/* Role filter buttons */}
+              <div className="flex items-center gap-1.5 overflow-x-auto text-xs py-0.5">
+                {[
+                  { id: "ALL", label: "All", count: roleCounts.ALL },
+                  { id: "USER", label: "User", count: roleCounts.USER },
+                  { id: "ASSISTANT", label: "Assistant", count: roleCounts.ASSISTANT },
+                  { id: "OBSERVATION", label: "Tool Output", count: roleCounts.OBSERVATION },
+                  { id: "SYSTEM", label: "System", count: roleCounts.SYSTEM },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => setSelectedRole(item.id)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg font-medium transition-all flex items-center gap-1.5",
+                      selectedRole === item.id
+                        ? "bg-blue-600 text-white shadow-sm"
+                        : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                    )}
+                  >
+                    <span>{item.label}</span>
+                    <span className={cn(
+                      "text-[10px] px-1.5 py-0.2 rounded-full",
+                      selectedRole === item.id ? "bg-blue-700 text-white" : "bg-gray-200 text-gray-600"
+                    )}>
+                      {item.count}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Pagination controls */}
+              {!isAll && totalPages > 1 && (
+                <div className="flex items-center gap-1.5 text-xs select-none">
+                  <span className="text-gray-500 mr-1.5">
+                    {totalItems > 0 ? (
+                      <>
+                        {(validCurrentPage - 1) * pageSize + 1} -{" "}
+                        {Math.min(validCurrentPage * pageSize, totalItems)} of {totalItems}
+                      </>
+                    ) : (
+                      "0 of 0"
+                    )}
+                  </span>
+
+                  <button
+                    disabled={validCurrentPage <= 1}
+                    onClick={() => {
+                      setCurrentPage(1);
+                      scrollToTop();
+                    }}
+                    className="p-1 rounded-md hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent text-gray-600 transition-colors"
+                    title="First page"
+                  >
+                    <ChevronsLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    disabled={validCurrentPage <= 1}
+                    onClick={() => {
+                      setCurrentPage(p => Math.max(1, p - 1));
+                      scrollToTop();
+                    }}
+                    className="p-1 rounded-md hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent text-gray-600 transition-colors"
+                    title="Previous page"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+
+                  <div className="flex items-center gap-1 px-1">
+                    <input
+                      type="number"
+                      min={1}
+                      max={totalPages}
+                      value={jumpPageInput !== "" ? jumpPageInput : validCurrentPage}
+                      onFocus={() => setJumpPageInput(String(validCurrentPage))}
+                      onChange={(e) => setJumpPageInput(e.target.value)}
+                      onBlur={() => {
+                        const val = parseInt(jumpPageInput, 10);
+                        if (!isNaN(val) && val >= 1 && val <= totalPages) {
+                          setCurrentPage(val);
+                          scrollToTop();
+                        }
+                        setJumpPageInput("");
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          const val = parseInt(jumpPageInput, 10);
+                          if (!isNaN(val) && val >= 1 && val <= totalPages) {
+                            setCurrentPage(val);
+                            scrollToTop();
+                          }
+                          setJumpPageInput("");
+                        }
+                      }}
+                      className="w-12 text-center py-0.5 border border-gray-300 rounded text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                    <span className="text-gray-400 font-mono">/ {totalPages}</span>
+                  </div>
+
+                  <button
+                    disabled={validCurrentPage >= totalPages}
+                    onClick={() => {
+                      setCurrentPage(p => Math.min(totalPages, p + 1));
+                      scrollToTop();
+                    }}
+                    className="p-1 rounded-md hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent text-gray-600 transition-colors"
+                    title="Next page"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    disabled={validCurrentPage >= totalPages}
+                    onClick={() => {
+                      setCurrentPage(totalPages);
+                      scrollToTop();
+                    }}
+                    className="p-1 rounded-md hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent text-gray-600 transition-colors"
+                    title="Last page"
+                  >
+                    <ChevronsRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Scrollable Messages Stream */}
+        <div ref={messagesContainerRef} className="flex-1 overflow-y-auto">
+          <div className="max-w-4xl mx-auto py-8 px-6 md:px-8">
+            {paginatedMessages.length === 0 ? (
+              <div className="text-center py-24 text-gray-400">
+                <Search className="w-12 h-12 mx-auto mb-3 opacity-25" />
+                <p className="text-base font-semibold text-gray-600">No matching messages found</p>
+                <p className="text-xs text-gray-400 mt-1">Try another keyword, or switch role filters</p>
+                {(searchQuery || selectedRole !== "ALL") && (
+                  <button
+                    onClick={() => {
+                      setSearchQuery("");
+                      setSelectedRole("ALL");
+                    }}
+                    className="mt-4 px-3 py-1.5 text-xs font-medium bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg transition-colors"
+                  >
+                    Reset all filters
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-6">
+                {paginatedMessages.map((msg) => (
+                  <MessageBubble key={msg.idx} msg={msg} />
+                ))}
+              </div>
+            )}
+
+            {/* Bottom Pagination Bar */}
+            {!isAll && totalPages > 1 && (
+              <div className="mt-10 pt-6 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-500">
+                <span>
+                  Showing {(validCurrentPage - 1) * pageSize + 1} -{" "}
+                  {Math.min(validCurrentPage * pageSize, totalItems)} of {totalItems} messages
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    disabled={validCurrentPage <= 1}
+                    onClick={() => {
+                      setCurrentPage(p => Math.max(1, p - 1));
+                      scrollToTop();
+                    }}
+                    className="px-3 py-1.5 border border-gray-200 rounded-lg hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent font-medium transition-colors"
+                  >
+                    Previous
+                  </button>
+                  <span className="font-medium px-2">
+                    Page {validCurrentPage} of {totalPages}
+                  </span>
+                  <button
+                    disabled={validCurrentPage >= totalPages}
+                    onClick={() => {
+                      setCurrentPage(p => Math.min(totalPages, p + 1));
+                      scrollToTop();
+                    }}
+                    className="px-3 py-1.5 border border-gray-200 rounded-lg hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent font-medium transition-colors"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </main>
@@ -202,10 +592,10 @@ function MessageBubble({ msg }: { msg: Message }) {
   return (
     <div className={cn(
       "p-6 rounded-2xl shadow-sm border",
-      isUser && "bg-blue-50 border-blue-100 ml-12",
-      isAssistant && "bg-white border-gray-100 mr-12",
-      isObservation && "bg-gray-100 border-gray-200 font-mono text-sm mx-6",
-      isSystem && "bg-amber-50 border-amber-200 text-amber-900 text-xs mx-12"
+      isUser && "bg-blue-50 border-blue-100 ml-8 md:ml-12",
+      isAssistant && "bg-white border-gray-100 mr-8 md:mr-12",
+      isObservation && "bg-gray-100 border-gray-200 font-mono text-sm mx-4 md:mx-6",
+      isSystem && "bg-amber-50 border-amber-200 text-amber-900 text-xs mx-6 md:mx-10"
     )}>
       <div className="flex items-center gap-2 mb-3 text-xs font-bold uppercase tracking-wider text-gray-400">
         {isUser && <User className="w-4 h-4 text-blue-500" />}
@@ -233,7 +623,7 @@ function MessageBubble({ msg }: { msg: Message }) {
       )}
 
       {msg.content && (
-        <div className="prose prose-sm max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100">
+        <div className="prose prose-sm max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100 break-words">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>
             {msg.content}
           </ReactMarkdown>
