@@ -77,11 +77,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fileServer := http.FileServer(http.FS(frontendFS))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// Only handle GET for static files
-		if r.Method != http.MethodGet {
+		// Only handle GET and HEAD for static files
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
@@ -95,26 +94,22 @@ func main() {
 
 		// Try to serve the file from embedded FS
 		if fi, err := fs.Stat(frontendFS, path); err == nil && !fi.IsDir() {
-			r.URL.Path = "/" + path
-			fileServer.ServeHTTP(w, r)
+			http.ServeFileFS(w, r, frontendFS, path)
 			return
 		}
 
 		if fi, err := fs.Stat(frontendFS, path+".html"); err == nil && !fi.IsDir() {
-			r.URL.Path = "/" + path + ".html"
-			fileServer.ServeHTTP(w, r)
+			http.ServeFileFS(w, r, frontendFS, path+".html")
 			return
 		}
 
 		// If not found and it's not a file-like path (no extension), serve index.html
 		if !strings.Contains(filepath.Base(path), ".") {
-			r.URL.Path = "/index.html"
-			fileServer.ServeHTTP(w, r)
+			http.ServeFileFS(w, r, frontendFS, "index.html")
 			return
 		}
 
-		// Otherwise, let FileServer return 404
-		fileServer.ServeHTTP(w, r)
+		http.NotFound(w, r)
 	})
 
 	handler := cors.AllowAll().Handler(mux)
