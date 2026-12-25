@@ -35,7 +35,8 @@ import {
   Image as ImageIcon,
   File,
   Layers,
-  ChevronDown
+  ChevronDown,
+  Menu
 } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -275,6 +276,7 @@ function ChatContent() {
 
   // Selected Artifact for drawer preview
   const [selectedArtifact, setSelectedArtifact] = useState<ArtifactItem | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState("");
@@ -295,13 +297,22 @@ function ChatContent() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && selectedArtifact) {
-        setSelectedArtifact(null);
+      if (e.key === "Escape") {
+        if (selectedArtifact) {
+          setSelectedArtifact(null);
+        } else if (sidebarOpen) {
+          setSidebarOpen(false);
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedArtifact]);
+  }, [selectedArtifact, sidebarOpen]);
+
+  const openArtifact = (artifact: ArtifactItem) => {
+    setSelectedArtifact(artifact);
+    setSidebarOpen(false);
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -488,17 +499,40 @@ function ChatContent() {
   if (!data) return <div className="p-8 text-gray-500">Session not found</div>;
 
   return (
-    <div className="flex h-screen bg-gray-50 overflow-hidden">
+    <div className="relative flex h-screen bg-gray-50 overflow-hidden">
+      {sidebarOpen && (
+        <div
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-xs lg:hidden"
+        />
+      )}
+
       {/* Sidebar */}
-      <aside className="w-80 bg-white border-r border-gray-200 flex flex-col shrink-0">
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-40 flex w-[min(20rem,88vw)] shrink-0 flex-col border-r border-gray-200 bg-white transition-transform duration-200 lg:static lg:z-auto lg:w-80 lg:translate-x-0",
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        )}
+      >
         <div className="p-6 border-b border-gray-100">
-          <button 
-            onClick={() => router.push("/")}
-            className="flex items-center text-sm text-gray-500 hover:text-blue-600 transition-colors mb-4"
-          >
-            <ArrowLeft className="w-4 h-4 mr-1" />
-            Back to list
-          </button>
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <button
+              onClick={() => router.push("/")}
+              className="flex items-center text-sm text-gray-500 hover:text-blue-600 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4 mr-1" />
+              Back to list
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              className="rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 lg:hidden"
+              title="Close sidebar"
+              aria-label="Close sidebar"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
           <h1 className="text-xl font-bold text-gray-900 truncate" title={data.path || data.db_name}>
             {data.path ? (data.path.replace(/\/$/, "").split("/").pop() || data.path) : data.db_name.replace(".db", "")}
           </h1>
@@ -565,7 +599,7 @@ function ChatContent() {
                   userArtifacts.map((art) => (
                     <div
                       key={art.path}
-                      onClick={() => setSelectedArtifact(art)}
+                      onClick={() => openArtifact(art)}
                       className={cn(
                         "flex items-center justify-between p-2 text-xs rounded-lg transition-all group cursor-pointer border border-transparent hover:border-gray-200 hover:bg-blue-50/70 hover:text-blue-900",
                         selectedArtifact?.path === art.path ? "bg-blue-50 text-blue-800 border-blue-200 font-medium" : "text-gray-700"
@@ -614,7 +648,7 @@ function ChatContent() {
                   {scratchArtifacts.map((art) => (
                     <div
                       key={art.path}
-                      onClick={() => setSelectedArtifact(art)}
+                      onClick={() => openArtifact(art)}
                       className={cn(
                         "flex items-center justify-between p-2 text-xs rounded-lg transition-all group cursor-pointer border border-transparent hover:border-gray-200 hover:bg-emerald-50/60 hover:text-emerald-900",
                         selectedArtifact?.path === art.path ? "bg-emerald-50 text-emerald-800 border-emerald-200 font-medium" : "text-gray-700"
@@ -666,7 +700,7 @@ function ChatContent() {
                   {logArtifacts.map((art) => (
                     <div
                       key={art.path}
-                      onClick={() => setSelectedArtifact(art)}
+                      onClick={() => openArtifact(art)}
                       className={cn(
                         "flex items-center justify-between p-1.5 text-xs rounded-lg transition-all group cursor-pointer border border-transparent hover:border-gray-200 hover:bg-gray-100 text-gray-600",
                         selectedArtifact?.path === art.path ? "bg-gray-100 text-gray-900 border-gray-300 font-medium" : ""
@@ -703,13 +737,23 @@ function ChatContent() {
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col h-screen overflow-hidden">
+      <main className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
         {/* Sticky Control Bar (Search, Role Filters & Pagination) */}
-        <div className="bg-white border-b border-gray-200 px-6 py-3.5 shadow-sm z-10 shrink-0">
+        <div className="z-10 shrink-0 border-b border-gray-200 bg-white px-3 py-3 shadow-sm md:px-6 md:py-3.5">
           <div className="max-w-4xl mx-auto flex flex-col gap-3">
             {/* Search Input, Page Size & Scroll Navigation */}
-            <div className="flex items-center gap-3">
-              <div className="relative flex-1">
+            <div className="flex flex-wrap items-center gap-2 md:flex-nowrap md:gap-3">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                className="shrink-0 rounded-lg border border-gray-200 bg-gray-50 p-2 text-gray-600 transition-colors hover:bg-gray-100 lg:hidden"
+                title="Open sidebar"
+                aria-label="Open sidebar"
+              >
+                <Menu className="h-4 w-4" />
+              </button>
+
+              <div className="relative min-w-0 flex-1 basis-48">
                 <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   ref={searchInputRef}
@@ -738,7 +782,7 @@ function ChatContent() {
 
               {/* Page size dropdown */}
               <div className="flex items-center gap-1.5 text-xs text-gray-500 shrink-0">
-                <span className="whitespace-nowrap">Page size:</span>
+                <span className="whitespace-nowrap hidden sm:inline">Page size:</span>
                 <select
                   value={pageSize}
                   onChange={(e) => {
@@ -756,7 +800,7 @@ function ChatContent() {
               </div>
 
               {/* Global tool view toggle */}
-              <div className="flex items-center gap-1.5 text-xs text-gray-500 shrink-0">
+              <div className="hidden items-center gap-1.5 text-xs text-gray-500 shrink-0 sm:flex">
                 <span className="whitespace-nowrap hidden sm:inline">Tool view:</span>
                 <div className="inline-flex rounded-lg bg-gray-100 p-0.5 border border-gray-200">
                   <button
@@ -785,7 +829,7 @@ function ChatContent() {
               </div>
 
               {/* Scroll buttons */}
-              <div className="flex items-center gap-1 border-l border-gray-200 pl-2 shrink-0">
+              <div className="hidden items-center gap-1 border-l border-gray-200 pl-2 shrink-0 sm:flex">
                 <button
                   onClick={scrollToTop}
                   title="Scroll to top"
@@ -806,7 +850,7 @@ function ChatContent() {
             {/* Filter Pills & Pagination Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-gray-100">
               {/* Role filter buttons */}
-              <div className="flex items-center gap-1.5 overflow-x-auto text-xs py-0.5">
+              <div className="flex w-full flex-wrap items-center gap-1.5 text-xs py-0.5 lg:w-auto lg:flex-nowrap">
                 {[
                   { id: "ALL", label: "All", count: roleCounts.ALL },
                   { id: "USER", label: "User", count: roleCounts.USER },
@@ -841,7 +885,7 @@ function ChatContent() {
 
               {/* Pagination controls */}
               {!isAll && totalPages > 1 && (
-                <div className="flex items-center gap-1.5 text-xs select-none">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs select-none">
                   <span className="text-gray-500 mr-1.5">
                     {totalItems > 0 ? (
                       <>
@@ -859,7 +903,7 @@ function ChatContent() {
                       setCurrentPage(1);
                       scrollToTop();
                     }}
-                    className="p-1 rounded-md hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent text-gray-600 transition-colors"
+                    className="hidden rounded-md p-1 text-gray-600 transition-colors hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent sm:inline-flex"
                     title="First page"
                   >
                     <ChevronsLeft className="w-4 h-4" />
@@ -924,7 +968,7 @@ function ChatContent() {
                       setCurrentPage(totalPages);
                       scrollToTop();
                     }}
-                    className="p-1 rounded-md hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent text-gray-600 transition-colors"
+                    className="hidden rounded-md p-1 text-gray-600 transition-colors hover:bg-gray-100 disabled:opacity-30 disabled:hover:bg-transparent sm:inline-flex"
                     title="Last page"
                   >
                     <ChevronsRight className="w-4 h-4" />
@@ -937,7 +981,7 @@ function ChatContent() {
 
         {/* Scrollable Messages Stream */}
         <div ref={messagesContainerRef} className="flex-1 overflow-y-auto">
-          <div className="max-w-4xl mx-auto py-8 px-6 md:px-8">
+          <div className="max-w-4xl mx-auto py-4 px-3 sm:py-8 sm:px-6 md:px-8">
             {paginatedMessages.length === 0 ? (
               <div className="text-center py-24 text-gray-400">
                 <Search className="w-12 h-12 mx-auto mb-3 opacity-25" />
@@ -963,7 +1007,7 @@ function ChatContent() {
                     key={msg.idx}
                     msg={msg}
                     globalToolMode={defaultToolViewMode}
-                    onOpenPreview={setSelectedArtifact}
+                    onOpenPreview={openArtifact}
                   />
                 ))}
               </div>
@@ -1012,7 +1056,7 @@ function ChatContent() {
         artifact={selectedArtifact}
         uuid={data.db_uuid}
         onClose={() => setSelectedArtifact(null)}
-        onOpenPreview={setSelectedArtifact}
+        onOpenPreview={openArtifact}
       />
     </div>
   );
@@ -1362,14 +1406,14 @@ function MessageBubble({
 
   return (
     <div className={cn(
-      "p-6 rounded-2xl shadow-sm border",
-      isUser && "bg-blue-50 border-blue-100 ml-8 md:ml-12",
-      isAssistant && "bg-white border-gray-100 mr-8 md:mr-12",
-      isObservation && "bg-gray-50 border-gray-200 font-mono text-sm mx-4 md:mx-6",
-      isSystem && "bg-amber-50 border-amber-200 text-amber-900 text-xs mx-6 md:mx-10",
-      isError && "bg-red-50 border-red-200 text-red-950 text-xs mx-4 md:mx-6"
+      "rounded-2xl border p-3 shadow-sm sm:p-5 md:p-6",
+      isUser && "bg-blue-50 border-blue-100 ml-2 sm:ml-8 md:ml-12",
+      isAssistant && "bg-white border-gray-100 mr-2 sm:mr-8 md:mr-12",
+      isObservation && "bg-gray-50 border-gray-200 font-mono text-sm mx-2 sm:mx-4 md:mx-6",
+      isSystem && "bg-amber-50 border-amber-200 text-amber-900 text-xs mx-2 sm:mx-6 md:mx-10",
+      isError && "bg-red-50 border-red-200 text-red-950 text-xs mx-2 sm:mx-4 md:mx-6"
     )}>
-      <div className="flex items-center gap-2 mb-3 text-xs font-bold uppercase tracking-wider text-gray-400">
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-wider text-gray-400">
         {isUser && <User className="w-4 h-4 text-blue-500" />}
         {isAssistant && <Bot className="w-4 h-4 text-green-500" />}
         {isObservation && <Terminal className="w-4 h-4 text-orange-500" />}

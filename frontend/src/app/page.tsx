@@ -60,7 +60,7 @@ export default function Home() {
   }
 
   return (
-    <main className="min-h-screen bg-[#0b0f19] text-gray-100 py-12 px-6 md:px-12">
+    <main className="min-h-screen bg-[#0b0f19] text-gray-100 px-4 py-8 sm:px-6 sm:py-12 md:px-12">
       <div className="max-w-5xl mx-auto">
         <header className="mb-12 flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-gray-800 pb-8">
           <div className="flex items-center gap-3">
@@ -68,13 +68,13 @@ export default function Home() {
               <Database className="w-6 h-6 text-white" />
             </div>
             <div>
-              <h1 className="text-3xl font-extrabold bg-gradient-to-r from-white via-gray-100 to-gray-400 bg-clip-text text-transparent">
+              <h1 className="bg-gradient-to-r from-white via-gray-100 to-gray-400 bg-clip-text text-2xl font-extrabold text-transparent sm:text-3xl">
                 Antigravity Chats
               </h1>
-              <p className="text-sm text-gray-400 mt-1">Explore, search, and export your LLM session history</p>
+              <p className="mt-1 text-xs text-gray-400 sm:text-sm">Explore, search, and export your LLM session history</p>
             </div>
           </div>
-          <div className="text-right text-xs text-gray-500 font-mono">
+          <div className="text-left font-mono text-xs text-gray-500 md:text-right">
             {chats.length} Total Sessions
           </div>
         </header>
@@ -127,7 +127,7 @@ export default function Home() {
                 <Link
                   key={chat.name}
                   href={`/chat?name=${chat.name}`}
-                  className="group relative flex flex-col md:flex-row md:items-center justify-between p-5 bg-[#131a2b] hover:bg-[#182239] border border-gray-800/80 hover:border-cyan-500/30 rounded-2xl shadow-sm hover:shadow-lg hover:shadow-cyan-900/5 transition-all duration-300 gap-4"
+                  className="group relative flex flex-col justify-between gap-4 rounded-2xl border border-gray-800/80 bg-[#131a2b] p-4 shadow-sm transition-all duration-300 hover:border-cyan-500/30 hover:bg-[#182239] hover:shadow-lg hover:shadow-cyan-900/5 sm:p-5 md:flex-row md:items-center"
                 >
                   {/* Left Section: Icon & Path Info */}
                   <div className="flex items-start gap-4 flex-1 min-w-0">
@@ -173,13 +173,13 @@ export default function Home() {
                   </div>
 
                   {/* Right Section: Time & Go Button */}
-                  <div className="flex items-center justify-between md:flex-col md:items-end shrink-0 gap-2 border-t md:border-t-0 border-gray-800/50 pt-3 md:pt-0">
-                    <div className="flex items-center text-xs text-gray-500 gap-1.5 font-medium">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-gray-800/50 pt-3 md:flex-col md:items-end md:border-t-0 md:pt-0">
+                    <div className="flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-gray-500">
                       <Calendar className="w-3.5 h-3.5 text-gray-500" />
                       <span>{formatDate(chat.mod_time)}</span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 text-cyan-400 text-xs font-bold uppercase tracking-wider opacity-90 md:opacity-0 group-hover:opacity-100 md:group-hover:translate-x-1 transition-all duration-300">
+                    <div className="flex items-center gap-1.5 whitespace-nowrap text-xs font-bold uppercase tracking-wider text-cyan-400 opacity-90 transition-all duration-300 group-hover:opacity-100 md:opacity-0 md:group-hover:translate-x-1">
                       <span>Open Session</span>
                       <ArrowRight className="w-4 h-4" />
                     </div>
