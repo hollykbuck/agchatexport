@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState, useMemo, useRef, Suspense } from "react";
+import { useEffect, useState, useMemo, useRef, Suspense, type ReactNode } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { getChatDetail, getArtifactUrl } from "@/lib/api";
+import { getChatDetail, getArtifactUrl, getWorkspaceFileUrl } from "@/lib/api";
 import { ChatDetail, Message, ToolCall, ArtifactItem } from "@/lib/types";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { 
   ArrowLeft, 
@@ -42,6 +42,182 @@ import { twMerge } from "tailwind-merge";
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+function stripHrefSuffix(href: string): string {
+  const suffixIndex = href.search(/[?#]/);
+  return suffixIndex >= 0 ? href.slice(0, suffixIndex) : href;
+}
+
+function fileUriDisplayPath(href: string): string {
+  try {
+    return decodeURIComponent(new URL(href).pathname);
+  } catch {
+    return href.replace(/^file:\/\//i, "");
+  }
+}
+
+function lastPathSegment(path: string): string {
+  const normalized = path.replace(/[\\/]+$/, "");
+  return normalized.split(/[\\/]/).pop() || normalized || "File";
+}
+
+function makeWorkspacePreview(href: string): ArtifactItem {
+  const isFileUri = href.toLowerCase().startsWith("file:");
+  const workspacePath = isFileUri ? undefined : stripHrefSuffix(href);
+  const displayPath = isFileUri ? fileUriDisplayPath(href) : workspacePath || href;
+  return {
+    path: displayPath,
+    name: lastPathSegment(displayPath),
+    size: 0,
+    mod_time: 0,
+    category: "workspace",
+    source: "workspace",
+    file_uri: isFileUri ? href : undefined,
+    workspace_path: workspacePath,
+  };
+}
+
+function resolveRelativeArtifactPath(basePath: string, href: string): string {
+  const linkPath = stripHrefSuffix(href);
+  const directory = basePath.includes("/")
+    ? basePath.slice(0, basePath.lastIndexOf("/") + 1)
+    : "";
+  const resolved = new URL(linkPath, `https://artifact.local/${directory}`).pathname;
+  const relativePath = resolved.replace(/^\/+/, "");
+  try {
+    return decodeURIComponent(relativePath);
+  } catch {
+    return relativePath;
+  }
+}
+
+function makeBrainPreview(base: ArtifactItem, href: string): ArtifactItem {
+  const path = resolveRelativeArtifactPath(base.path, href);
+  return {
+    path,
+    name: lastPathSegment(path),
+    size: 0,
+    mod_time: 0,
+    category: base.category,
+    source: "brain",
+  };
+}
+
+function makeRelativeWorkspacePreview(base: ArtifactItem, href: string): ArtifactItem {
+  if (base.file_uri) {
+    try {
+      return makeWorkspacePreview(new URL(href, base.file_uri).toString());
+    } catch {
+      // Fall through to the relative workspace path.
+    }
+  }
+  const basePath = base.workspace_path || base.path;
+  return makeWorkspacePreview(resolveRelativeArtifactPath(basePath, href));
+}
+
+function isRelativeMarkdownHref(href: string): boolean {
+  return Boolean(href) &&
+    !href.startsWith("#") &&
+    !href.startsWith("/") &&
+    !href.startsWith("//") &&
+    !/^[a-z][a-z\d+.-]*:/i.test(href);
+}
+
+function markdownUrlTransform(url: string, key: string): string {
+  if (key === "href" && url.toLowerCase().startsWith("file:")) {
+    return url;
+  }
+  return defaultUrlTransform(url);
+}
+
+function MarkdownLink({
+  href,
+  title,
+  children,
+  artifactBase,
+  onOpenPreview,
+}: {
+  href?: string;
+  title?: string;
+  children: ReactNode;
+  artifactBase?: ArtifactItem;
+  onOpenPreview?: (artifact: ArtifactItem) => void;
+}) {
+  const rawHref = href || "";
+  if (rawHref && onOpenPreview) {
+    let preview: ArtifactItem | null = null;
+    if (rawHref.toLowerCase().startsWith("file:")) {
+      preview = makeWorkspacePreview(rawHref);
+    } else if (artifactBase && isRelativeMarkdownHref(rawHref)) {
+      preview = artifactBase.source === "workspace"
+        ? makeRelativeWorkspacePreview(artifactBase, rawHref)
+        : makeBrainPreview(artifactBase, rawHref);
+    } else if (!artifactBase && isRelativeMarkdownHref(rawHref)) {
+      preview = makeWorkspacePreview(rawHref);
+    }
+
+    if (preview) {
+      return (
+        <button
+          type="button"
+          title={title || preview.path}
+          onClick={() => onOpenPreview(preview)}
+          className="inline cursor-pointer p-0 text-left font-medium text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-800"
+        >
+          {children}
+        </button>
+      );
+    }
+  }
+
+  if (!rawHref) {
+    return <span>{children}</span>;
+  }
+
+  const isExternal = /^(?:https?:)?\/\//i.test(rawHref) || rawHref.startsWith("mailto:");
+  return (
+    <a
+      href={rawHref}
+      title={title}
+      target={isExternal ? "_blank" : undefined}
+      rel={isExternal ? "noopener noreferrer" : undefined}
+      className="font-medium text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-800"
+    >
+      {children}
+    </a>
+  );
+}
+
+function MarkdownContent({
+  content,
+  artifactBase,
+  onOpenPreview,
+}: {
+  content: string;
+  artifactBase?: ArtifactItem;
+  onOpenPreview?: (artifact: ArtifactItem) => void;
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      urlTransform={markdownUrlTransform}
+      components={{
+        a: ({ href, title, children }) => (
+          <MarkdownLink
+            href={href}
+            title={title}
+            artifactBase={artifactBase}
+            onOpenPreview={onOpenPreview}
+          >
+            {children}
+          </MarkdownLink>
+        ),
+      }}
+    >
+      {content}
+    </ReactMarkdown>
+  );
 }
 
 function formatBytes(bytes: number): string {
@@ -787,6 +963,7 @@ function ChatContent() {
                     key={msg.idx}
                     msg={msg}
                     globalToolMode={defaultToolViewMode}
+                    onOpenPreview={setSelectedArtifact}
                   />
                 ))}
               </div>
@@ -835,6 +1012,7 @@ function ChatContent() {
         artifact={selectedArtifact}
         uuid={data.db_uuid}
         onClose={() => setSelectedArtifact(null)}
+        onOpenPreview={setSelectedArtifact}
       />
     </div>
   );
@@ -1167,10 +1345,12 @@ function ToolCallView({
 
 function MessageBubble({
   msg,
-  globalToolMode = "visual"
+  globalToolMode = "visual",
+  onOpenPreview,
 }: {
   msg: Message;
   globalToolMode?: "visual" | "json";
+  onOpenPreview: (artifact: ArtifactItem) => void;
 }) {
   const [showRaw, setShowRaw] = useState(false);
   const isUser = msg.role === "USER";
@@ -1244,9 +1424,10 @@ function MessageBubble({
           </pre>
         ) : (
           <div className="prose prose-sm max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100 break-words whitespace-pre-wrap">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {msg.content}
-            </ReactMarkdown>
+            <MarkdownContent
+              content={msg.content}
+              onOpenPreview={onOpenPreview}
+            />
           </div>
         )
       )}
@@ -1271,10 +1452,12 @@ function ArtifactDrawer({
   artifact,
   uuid,
   onClose,
+  onOpenPreview,
 }: {
   artifact: ArtifactItem | null;
   uuid: string;
   onClose: () => void;
+  onOpenPreview: (artifact: ArtifactItem) => void;
 }) {
   const [content, setContent] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
@@ -1285,7 +1468,11 @@ function ArtifactDrawer({
   const ext = artifact?.name.split(".").pop()?.toLowerCase() || "";
   const isImage = ["png", "jpg", "jpeg", "gif", "svg", "webp", "ico"].includes(ext);
   const isMarkdown = ["md", "markdown"].includes(ext);
-  const url = artifact ? getArtifactUrl(uuid, artifact.path) : "";
+  const url = !artifact
+    ? ""
+    : artifact.source === "workspace"
+      ? getWorkspaceFileUrl(uuid, artifact.file_uri, artifact.workspace_path)
+      : getArtifactUrl(uuid, artifact.path);
 
   useEffect(() => {
     if (!artifact) {
@@ -1309,7 +1496,8 @@ function ArtifactDrawer({
     fetch(url)
       .then(async (res) => {
         if (!res.ok) {
-          throw new Error(`Failed to load file: HTTP ${res.status}`);
+          const detail = (await res.text()).trim();
+          throw new Error(detail || `Failed to load file: HTTP ${res.status}`);
         }
         return res.text();
       })
@@ -1341,6 +1529,8 @@ function ArtifactDrawer({
         return { label: "Scratch Script", bg: "bg-emerald-100 text-emerald-700 border-emerald-200" };
       case "log":
         return { label: "System Log", bg: "bg-amber-100 text-amber-700 border-amber-200" };
+      case "workspace":
+        return { label: "Workspace File", bg: "bg-blue-100 text-blue-700 border-blue-200" };
       default:
         return { label: "File", bg: "bg-gray-100 text-gray-700 border-gray-200" };
     }
@@ -1479,9 +1669,11 @@ function ArtifactDrawer({
             </div>
           ) : isMarkdown && viewMode === "rendered" ? (
             <div className="p-8 prose prose-slate max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100 prose-table:border-collapse prose-th:bg-gray-100 prose-th:p-2.5 prose-td:p-2.5 prose-td:border prose-td:border-gray-200 break-words">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {content}
-              </ReactMarkdown>
+              <MarkdownContent
+                content={content}
+                artifactBase={artifact}
+                onOpenPreview={onOpenPreview}
+              />
             </div>
           ) : (
             <div className="p-4 bg-gray-950 text-gray-100 min-h-full font-mono text-xs overflow-x-auto leading-relaxed select-text">

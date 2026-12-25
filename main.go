@@ -12,8 +12,10 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -76,6 +78,7 @@ func main() {
 	mux.HandleFunc("GET /api/chats", apiListChats)
 	mux.HandleFunc("GET /api/chat/{db_name}", apiChatDetail)
 	mux.HandleFunc("GET /api/brain/{db_uuid}/{path...}", apiViewArtifact)
+	mux.HandleFunc("GET /api/workspace/{db_uuid}", apiViewWorkspaceFile)
 
 	// Serve static files
 	frontendFS, err := fs.Sub(embeddedFrontend, "frontend/out")
@@ -547,24 +550,129 @@ func apiViewArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
-	ext := strings.ToLower(filepath.Ext(fullPath))
-	contentType := mime.TypeByExtension(ext)
-	if contentType == "" {
-		switch ext {
-		case ".md":
-			contentType = "text/markdown; charset=utf-8"
-		case ".json", ".jsonl":
-			contentType = "application/json; charset=utf-8"
-		case ".log", ".txt":
-			contentType = "text/plain; charset=utf-8"
-		case ".py", ".sh", ".bash", ".go", ".rs", ".ts", ".js":
-			contentType = "text/plain; charset=utf-8"
-		default:
-			contentType = "text/plain; charset=utf-8"
-		}
-	}
-	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Type", contentTypeForPath(fullPath))
 	io.Copy(w, f)
+}
+
+func contentTypeForPath(path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	contentType := mime.TypeByExtension(ext)
+	if contentType != "" {
+		return contentType
+	}
+	switch ext {
+	case ".md":
+		return "text/markdown; charset=utf-8"
+	case ".json", ".jsonl":
+		return "application/json; charset=utf-8"
+	case ".log", ".txt", ".py", ".sh", ".bash", ".go", ".rs", ".ts", ".js":
+		return "text/plain; charset=utf-8"
+	default:
+		return "text/plain; charset=utf-8"
+	}
+}
+
+func fileURIToPath(raw string) (string, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	if parsed.Scheme != "file" {
+		return "", fmt.Errorf("unsupported file URL")
+	}
+	path := parsed.Path
+	if parsed.Host != "" && parsed.Host != "localhost" {
+		path = "//" + parsed.Host + path
+	}
+	if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' && path[2] == ':' {
+		path = path[1:]
+	}
+	return filepath.Clean(filepath.FromSlash(path)), nil
+}
+
+func apiViewWorkspaceFile(w http.ResponseWriter, r *http.Request) {
+	dbUUID := r.PathValue("db_uuid")
+	if dbUUID == "" || dbUUID == "." || dbUUID == ".." || strings.ContainsAny(dbUUID, `/\`) {
+		http.Error(w, "Invalid conversation ID", http.StatusBadRequest)
+		return
+	}
+
+	workspaceURI := getWorkspacePath(filepath.Join(config.DBDir, dbUUID+".db"))
+	if workspaceURI == "" {
+		http.Error(w, "Workspace not found", http.StatusNotFound)
+		return
+	}
+	root, err := fileURIToPath(workspaceURI)
+	if err != nil {
+		http.Error(w, "Invalid workspace path", http.StatusInternalServerError)
+		return
+	}
+
+	query := r.URL.Query()
+	fileURI := query.Get("file")
+	relativePath := query.Get("path")
+	if fileURI == "" && relativePath == "" {
+		http.Error(w, "Missing file or path", http.StatusBadRequest)
+		return
+	}
+
+	var target string
+	if fileURI != "" {
+		target, err = fileURIToPath(fileURI)
+		if err != nil {
+			http.Error(w, "Invalid file URL", http.StatusBadRequest)
+			return
+		}
+	} else {
+		if decoded, err := url.PathUnescape(relativePath); err == nil {
+			relativePath = decoded
+		}
+		relativePath = strings.TrimLeft(strings.ReplaceAll(relativePath, `\`, "/"), "/")
+		target = filepath.Join(root, filepath.FromSlash(relativePath))
+	}
+
+	root = filepath.Clean(root)
+	target = filepath.Clean(target)
+	relativeToRoot, err := filepath.Rel(root, target)
+	if err != nil || relativeToRoot == ".." ||
+		strings.HasPrefix(relativeToRoot, ".."+string(os.PathSeparator)) ||
+		filepath.IsAbs(relativeToRoot) {
+		http.Error(w, "File is outside the conversation workspace", http.StatusForbidden)
+		return
+	}
+
+	info, err := os.Stat(target)
+	if err != nil {
+		http.Error(w, "File not found", http.StatusNotFound)
+		return
+	}
+	if info.IsDir() {
+		entries, err := os.ReadDir(target)
+		if err != nil {
+			http.Error(w, "Failed to read directory", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintf(w, "%s/\n\n", relativeToRoot)
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() {
+				name += "/"
+			}
+			fmt.Fprintln(w, name)
+		}
+		return
+	}
+
+	f, err := os.Open(target)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Error reading file: %v", err), http.StatusInternalServerError)
+		return
+	}
+	defer f.Close()
+
+	w.Header().Set("Content-Type", contentTypeForPath(target))
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 }
 
 func getWorkspacePath(dbPath string) string {

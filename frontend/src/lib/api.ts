@@ -46,3 +46,14 @@ export async function getChatDetail(
 export function getArtifactUrl(uuid: string, path: string): string {
   return `${API_BASE}/api/brain/${uuid}/${path}`;
 }
+
+export function getWorkspaceFileUrl(
+  uuid: string,
+  fileUri?: string,
+  workspacePath?: string
+): string {
+  const params = new URLSearchParams();
+  if (fileUri) params.set("file", fileUri);
+  else if (workspacePath) params.set("path", workspacePath);
+  return `${API_BASE}/api/workspace/${encodeURIComponent(uuid)}?${params.toString()}`;
+}

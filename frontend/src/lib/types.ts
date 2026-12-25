@@ -24,7 +24,10 @@ export interface ArtifactItem {
   name: string;
   size: number;
   mod_time: number;
-  category: 'artifact' | 'scratch' | 'log';
+  category: 'artifact' | 'scratch' | 'log' | 'workspace';
+  source?: 'brain' | 'workspace';
+  file_uri?: string;
+  workspace_path?: string;
 }
 
 export interface ChatDetail {

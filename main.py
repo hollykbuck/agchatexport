@@ -2,6 +2,7 @@ import os
 import glob
 import json
 import argparse
+import urllib.parse
 from aiohttp import web
 import aiohttp_cors
 import aiosqlite
@@ -618,6 +619,17 @@ def extract_path_from_blob(data):
     except Exception:
         return ""
 
+def file_uri_to_path(uri):
+    parsed = urllib.parse.urlparse(uri)
+    if parsed.scheme != "file":
+        return None
+    path = urllib.parse.unquote(parsed.path)
+    if parsed.netloc and parsed.netloc != "localhost":
+        path = f"//{parsed.netloc}{path}"
+    if os.name == "nt" and len(path) >= 3 and path[0] == "/" and path[2] == ":":
+        path = path[1:]
+    return os.path.abspath(os.path.normpath(path))
+
 async def get_workspace_path(db_path):
     try:
         async with aiosqlite.connect(db_path) as db:
@@ -769,6 +781,50 @@ async def api_view_artifact(request):
     except Exception as e:
         return web.Response(text=f"Error reading artifact: {str(e)}", status=500)
 
+async def api_view_workspace_file(request):
+    db_uuid = request.match_info['db_uuid']
+    if not db_uuid or db_uuid in (".", "..") or "/" in db_uuid or "\\" in db_uuid:
+        return web.Response(text="Invalid conversation ID", status=400)
+
+    db_path = os.path.join(request.app['DB_DIR'], f"{db_uuid}.db")
+    workspace_uri = await get_workspace_path(db_path)
+    if not workspace_uri:
+        return web.Response(text="Workspace not found", status=404)
+
+    root = file_uri_to_path(workspace_uri)
+    if not root:
+        return web.Response(text="Invalid workspace path", status=500)
+
+    file_uri = request.rel_url.query.get("file")
+    relative_path = request.rel_url.query.get("path")
+    if not file_uri and not relative_path:
+        return web.Response(text="Missing file or path", status=400)
+
+    if file_uri:
+        target = file_uri_to_path(file_uri)
+        if not target:
+            return web.Response(text="Invalid file URL", status=400)
+    else:
+        relative_path = urllib.parse.unquote(relative_path).replace("\\", "/").lstrip("/")
+        target = os.path.abspath(os.path.join(root, relative_path))
+
+    root = os.path.abspath(root)
+    try:
+        if os.path.commonpath([root, target]) != root:
+            return web.Response(text="File is outside the conversation workspace", status=403)
+    except ValueError:
+        return web.Response(text="Invalid file path", status=400)
+
+    if not os.path.exists(target):
+        return web.Response(text="File not found", status=404)
+    if os.path.isdir(target):
+        relative = os.path.relpath(target, root)
+        entries = sorted(os.listdir(target))
+        lines = [f"{relative}/", ""]
+        lines.extend(f"{name}/" if os.path.isdir(os.path.join(target, name)) else name for name in entries)
+        return web.Response(text="\n".join(lines) + "\n", content_type="text/plain")
+    return web.FileResponse(target)
+
 def main():
     parser = argparse.ArgumentParser(description='Conversations API')
     parser.add_argument('--db-dir', default=os.path.expanduser("~/.gemini/antigravity-cli/conversations"), help='Directory for conversation databases')
@@ -799,6 +855,9 @@ def main():
 
     artifact_resource = cors.add(app.router.add_resource("/api/brain/{db_uuid}/{path:.*}"))
     cors.add(artifact_resource.add_route("GET", api_view_artifact))
+
+    workspace_resource = cors.add(app.router.add_resource("/api/workspace/{db_uuid}"))
+    cors.add(workspace_resource.add_route("GET", api_view_workspace_file))
 
     # Serve static frontend files
     static_dir = os.path.join(os.path.dirname(__file__), "frontend", "out")
