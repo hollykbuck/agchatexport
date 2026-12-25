@@ -1168,11 +1168,13 @@ function MessageBubble({
   msg: Message;
   globalToolMode?: "visual" | "json";
 }) {
+  const [showRaw, setShowRaw] = useState(false);
   const isUser = msg.role === "USER";
   const isAssistant = msg.role === "ASSISTANT";
   const isObservation = msg.role === "OBSERVATION";
   const isSystem = msg.role === "SYSTEM";
   const isError = msg.role === "ERROR";
+  const isMarkdownMessage = !isObservation && !isSystem && !isError;
 
   return (
     <div className={cn(
@@ -1194,6 +1196,18 @@ function MessageBubble({
           <span className="text-[10px] bg-amber-200 text-amber-800 px-1.5 py-0.5 rounded font-mono">
             {msg.notification_type}
           </span>
+        )}
+        {msg.content && isMarkdownMessage && (
+          <button
+            type="button"
+            onClick={() => setShowRaw((current) => !current)}
+            aria-pressed={showRaw}
+            title={showRaw ? "Show rendered Markdown" : "Show raw Markdown"}
+            className="ml-auto flex shrink-0 items-center gap-1 rounded-md border border-gray-200 bg-white/70 px-2 py-1 text-[10px] font-semibold normal-case tracking-normal text-gray-500 transition-colors hover:border-gray-300 hover:text-gray-800"
+          >
+            <FileCode className="w-3 h-3" />
+            {showRaw ? "Rendered" : "Raw"}
+          </button>
         )}
       </div>
 
@@ -1218,6 +1232,10 @@ function MessageBubble({
           </pre>
         ) : isError ? (
           <pre className="whitespace-pre-wrap break-words font-mono text-xs bg-red-100/70 text-red-950 p-3.5 rounded-xl border border-red-200 overflow-x-auto leading-relaxed">
+            {msg.content}
+          </pre>
+        ) : showRaw ? (
+          <pre className="max-h-[70vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-gray-200 bg-gray-50 p-4 font-mono text-xs leading-relaxed text-gray-700">
             {msg.content}
           </pre>
         ) : (
