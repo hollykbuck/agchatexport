@@ -54,6 +54,23 @@ Once running, access the viewer at `http://localhost:7396` in your browser.
    go build -o dist/agchatexport main.go
    ```
 
+### Frontend Development Server
+
+Start the backend on port `7396`, then start Next.js with the API proxy target:
+
+```bash
+# Terminal 1
+go run main.go --port 7396
+
+# Terminal 2
+cd frontend
+API_PROXY_TARGET=http://localhost:7396 npm run dev
+```
+
+Open `http://localhost:3000`. During development, Next.js proxies `/api/*` to
+`API_PROXY_TARGET`. Production builds continue to use static export and expect
+the Go server to serve both the frontend and API from the same origin.
+
 ### Check Build Info
 
 ```bash
