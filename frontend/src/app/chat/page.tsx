@@ -499,7 +499,7 @@ function ChatContent() {
   if (!data) return <div className="p-8 text-gray-500">Session not found</div>;
 
   return (
-    <div className="relative flex h-screen bg-gray-50 overflow-hidden">
+    <div className="relative flex h-screen supports-[height:100dvh]:h-dvh bg-gray-50 overflow-hidden">
       {sidebarOpen && (
         <div
           onClick={() => setSidebarOpen(false)}
@@ -737,7 +737,7 @@ function ChatContent() {
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
+      <main className="flex h-screen supports-[height:100dvh]:h-dvh min-w-0 flex-1 flex-col overflow-hidden">
         {/* Sticky Control Bar (Search, Role Filters & Pagination) */}
         <div className="z-10 shrink-0 border-b border-gray-200 bg-white px-3 py-3 shadow-sm md:px-6 md:py-3.5">
           <div className="max-w-4xl mx-auto flex flex-col gap-3">
@@ -757,23 +757,37 @@ function ChatContent() {
                 <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   ref={searchInputRef}
-                  type="text"
+                  type="search"
+                  inputMode="search"
+                  enterKeyHint="search"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-label="Search in session"
                   placeholder="Search in session (content, thinking, tool names, args, step #)... (Press '/' to focus)"
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
                     setCurrentPage(1);
                   }}
-                  className="w-full pl-9 pr-9 py-2 bg-gray-50 hover:bg-gray-100/80 focus:bg-white border border-gray-200 rounded-xl text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  className="w-full appearance-none pl-9 pr-12 py-2 bg-gray-50 hover:bg-gray-100/80 focus:bg-white border border-gray-200 rounded-xl text-base text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all pointer-coarse:min-h-11"
                 />
                 {searchQuery && (
                   <button
+                    type="button"
                     onClick={() => {
                       setSearchQuery("");
                       setCurrentPage(1);
                     }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-200"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-2 text-gray-400 hover:bg-gray-200 hover:text-gray-600"
                     title="Clear search"
+                    aria-label="Clear search"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -789,7 +803,8 @@ function ChatContent() {
                     setPageSize(Number(e.target.value));
                     setCurrentPage(1);
                   }}
-                  className="bg-gray-50 border border-gray-200 text-gray-700 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium cursor-pointer"
+                  aria-label="Messages per page"
+                  className="bg-gray-50 border border-gray-200 text-gray-700 rounded-lg px-2 py-1.5 text-base focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium cursor-pointer pointer-coarse:min-h-11"
                 >
                   <option value={25}>25</option>
                   <option value={50}>50</option>
@@ -923,6 +938,10 @@ function ChatContent() {
                   <div className="flex items-center gap-1 px-1">
                     <input
                       type="number"
+                      inputMode="numeric"
+                      enterKeyHint="done"
+                      autoComplete="off"
+                      aria-label={`Jump to page, 1 to ${totalPages}`}
                       min={1}
                       max={totalPages}
                       value={jumpPageInput !== "" ? jumpPageInput : validCurrentPage}
@@ -946,7 +965,7 @@ function ChatContent() {
                           setJumpPageInput("");
                         }
                       }}
-                      className="w-12 text-center py-0.5 border border-gray-300 rounded text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-12 text-center py-0.5 border border-gray-300 rounded text-base font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500 pointer-coarse:h-11"
                     />
                     <span className="text-gray-400 font-mono">/ {totalPages}</span>
                   </div>

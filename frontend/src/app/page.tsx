@@ -84,16 +84,30 @@ export default function Home() {
           <div className="relative flex items-center rounded-2xl border border-gray-200 bg-white px-4 py-3.5 shadow-sm transition-all focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/10">
             <Search className="mr-3 h-5 w-5 text-gray-400" />
             <input
-              type="text"
+              type="search"
+              inputMode="search"
+              enterKeyHint="search"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-label="Search sessions"
               placeholder="Search by workspace, path, prompt keywords, or UUID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full border-none bg-transparent text-sm text-gray-900 placeholder-gray-400 focus:outline-none md:text-base"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.currentTarget.blur();
+                }
+              }}
+              className="w-full appearance-none border-none bg-transparent text-base text-gray-900 placeholder-gray-400 focus:outline-none"
             />
             {searchQuery && (
               <button
+                type="button"
                 onClick={() => setSearchQuery("")}
-                className="rounded-full p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+                className="shrink-0 rounded-full p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+                aria-label="Clear search"
               >
                 <X className="w-4 h-4" />
               </button>
