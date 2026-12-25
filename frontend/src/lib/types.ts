@@ -11,7 +11,7 @@ export interface ToolCall {
 export interface Message {
   idx: number;
   type: number;
-  role: 'USER' | 'ASSISTANT' | 'OBSERVATION' | 'SYSTEM';
+  role: 'USER' | 'ASSISTANT' | 'OBSERVATION' | 'SYSTEM' | 'ERROR';
   content: string;
   thought?: string;
   key?: string;

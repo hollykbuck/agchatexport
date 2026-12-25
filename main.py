@@ -24,6 +24,10 @@ async def get_messages(db_path):
                     step.ParseFromString(payload)
                 except Exception:
                     continue
+                try:
+                    wire_fields = decode_wire_fields(payload)
+                except Exception:
+                    wire_fields = []
                 
                 msg = {'idx': idx, 'type': step_type}
                 
@@ -31,6 +35,8 @@ async def get_messages(db_path):
                     content = step.user_message.text_content_2 or (
                         step.user_message.nested_content_3.raw_text if step.user_message.HasField('nested_content_3') else ""
                     )
+                    if not content:
+                        content = extract_user_command(wire_fields)
                     msg['role'] = 'USER'
                     msg['content'] = content
                     messages.append(msg)
@@ -40,8 +46,12 @@ async def get_messages(db_path):
                     content = step.assistant_message.text_content or step.assistant_message.text_content_alt or ""
                     if step.assistant_message.thought:
                         msg['thought'] = step.assistant_message.thought
+
+                    has_tool_call = step.assistant_message.HasField('tool_directive')
+                    if not content and not msg.get('thought') and not has_tool_call:
+                        continue
                     
-                    if step.assistant_message.HasField('tool_directive'):
+                    if has_tool_call:
                         td = step.assistant_message.tool_directive
                         tool_call = {
                             "tool_name": td.tool_name,
@@ -59,14 +69,19 @@ async def get_messages(db_path):
                 elif step.HasField('tool_execution'):
                     msg['role'] = 'OBSERVATION'
                     te = step.tool_execution
-                    content = ""
-                    if te.HasField('result'):
+                    metadata = step.metadata if step.HasField('metadata') else None
+                    content, key = extract_tool_output_v2(wire_bytes(wire_fields, 140), metadata)
+                    if not content and te.HasField('result'):
                         content = te.result.content
                         if not content and te.result.HasField('info'):
                             content = te.result.info.status_desc
                         if not content and te.result.file_path:
                             content = f"(Saved to {te.result.file_path})"
+                    if not content:
+                        continue
                     msg['content'] = content
+                    if key:
+                        msg['key'] = key
                     messages.append(msg)
 
                 elif step.HasField('tool_output'):
@@ -77,10 +92,407 @@ async def get_messages(db_path):
 
                 elif step.HasField('system_notification'):
                     msg['role'] = 'SYSTEM'
-                    msg['content'] = step.system_notification.message
-                    msg['notification_type'] = step.system_notification.notification_type
+                    content, kind = extract_task_event(wire_bytes(wire_fields, 114))
+                    if not content:
+                        content = step.system_notification.message
+                    if not kind:
+                        kind = step.system_notification.notification_type
+                    if not content:
+                        continue
+                    msg['content'] = content
+                    if kind:
+                        msg['notification_type'] = kind
+                    messages.append(msg)
+
+                elif (api_error := wire_bytes(wire_fields, 24)):
+                    content = extract_api_error(api_error)
+                    if not content:
+                        continue
+                    msg['role'] = 'ERROR'
+                    msg['content'] = content
+                    messages.append(msg)
+
+                elif (summary := wire_bytes(wire_fields, 30)):
+                    content, title = extract_step_summary(summary)
+                    if not content:
+                        continue
+                    msg['role'] = 'SYSTEM'
+                    msg['content'] = content
+                    if title:
+                        msg['key'] = title
                     messages.append(msg)
     return messages
+
+def decode_wire_varint(data, offset):
+    value = 0
+    shift = 0
+    while shift < 64 and offset < len(data):
+        current = data[offset]
+        offset += 1
+        value |= (current & 0x7f) << shift
+        if not current & 0x80:
+            return value, offset
+        shift += 7
+    raise ValueError("invalid protobuf varint")
+
+def decode_wire_fields(data):
+    fields = []
+    offset = 0
+    while offset < len(data):
+        tag, offset = decode_wire_varint(data, offset)
+        if not tag:
+            raise ValueError("invalid protobuf tag")
+        number = tag >> 3
+        wire_type = tag & 0x7
+        if wire_type == 0:
+            value, offset = decode_wire_varint(data, offset)
+        elif wire_type == 1:
+            if offset + 8 > len(data):
+                raise ValueError("truncated fixed64 field")
+            value = data[offset:offset + 8]
+            offset += 8
+        elif wire_type == 2:
+            length, offset = decode_wire_varint(data, offset)
+            if length > len(data) - offset:
+                raise ValueError("invalid length-delimited field")
+            value = data[offset:offset + length]
+            offset += length
+        elif wire_type == 5:
+            if offset + 4 > len(data):
+                raise ValueError("truncated fixed32 field")
+            value = data[offset:offset + 4]
+            offset += 4
+        else:
+            raise ValueError(f"unsupported protobuf wire type {wire_type}")
+        fields.append((number, wire_type, value))
+    return fields
+
+def wire_bytes(fields, number):
+    for field_number, wire_type, value in fields:
+        if field_number == number and wire_type == 2:
+            return value
+    return None
+
+def wire_bytes_all(fields, number):
+    return [
+        value for field_number, wire_type, value in fields
+        if field_number == number and wire_type == 2
+    ]
+
+def wire_varint(fields, number):
+    for field_number, wire_type, value in fields:
+        if field_number == number and wire_type == 0:
+            return value
+    return None
+
+def wire_text(data):
+    if not data:
+        return ""
+    return data.decode('utf-8', errors='replace').strip()
+
+def likely_text(data):
+    if not data:
+        return ""
+    try:
+        text = data.decode('utf-8').strip()
+    except UnicodeDecodeError:
+        return ""
+    for char in text:
+        codepoint = ord(char)
+        if codepoint == 0 or (codepoint < 32 and char not in '\n\r\t') or codepoint == 127:
+            return ""
+    return text
+
+def markdown_code_block(language, content):
+    content = content.rstrip('\r\n')
+    fence = "```"
+    while fence in content:
+        fence += "`"
+    return f"{fence}{language}\n{content}\n{fence}"
+
+def property_value(properties, key):
+    key = key.lower()
+    for current_key, value in properties.items():
+        if current_key.lower() == key:
+            return value
+    return ""
+
+def parse_tool_properties(data):
+    try:
+        fields = decode_wire_fields(data)
+    except Exception:
+        return {}
+    properties = {}
+    for raw_property in wire_bytes_all(fields, 1):
+        try:
+            property_fields = decode_wire_fields(raw_property)
+        except Exception:
+            continue
+        key = wire_text(wire_bytes(property_fields, 1))
+        value = wire_text(wire_bytes(property_fields, 2))
+        if key and value:
+            properties[key] = value
+    return properties
+
+def file_reference_from_field(data):
+    text = likely_text(data)
+    if text:
+        return text
+    try:
+        fields = decode_wire_fields(data)
+    except Exception:
+        return ""
+    return likely_text(wire_bytes(fields, 1))
+
+def display_items(data):
+    text = likely_text(data)
+    if text:
+        return [text]
+    try:
+        fields = decode_wire_fields(data)
+    except Exception:
+        return []
+    items = []
+    for field_number, wire_type, value in fields:
+        if wire_type != 2:
+            continue
+        if field_number == 1:
+            text = likely_text(value)
+            if text:
+                items.append(text)
+        elif field_number in (2, 4):
+            text = file_reference_from_field(value)
+            if text:
+                items.append(text)
+    return items
+
+def parse_tool_display_body(data):
+    text = likely_text(data)
+    if text:
+        return {'text': text}
+    try:
+        fields = decode_wire_fields(data)
+    except Exception:
+        return {}
+
+    body = {'text': '', 'command': '', 'working_dir': '', 'output': '', 'exit_code': None, 'is_execution': False}
+    for field_number, wire_type, value in fields:
+        if wire_type != 2:
+            continue
+        if field_number == 1:
+            text = likely_text(value)
+            if text:
+                body['text'] = f"{body['text']}\n\n{text}".strip()
+        elif field_number == 3:
+            try:
+                execution_fields = decode_wire_fields(value)
+            except Exception:
+                continue
+            body['command'] = wire_text(wire_bytes(execution_fields, 1))
+            body['working_dir'] = wire_text(wire_bytes(execution_fields, 2))
+            body['exit_code'] = wire_varint(execution_fields, 3)
+            body['output'] = wire_text(wire_bytes(execution_fields, 4))
+            body['is_execution'] = bool(
+                body['command'] or body['working_dir'] or body['output'] or body['exit_code'] is not None
+            )
+    return body
+
+def parse_tool_display(data):
+    try:
+        fields = decode_wire_fields(data)
+    except Exception:
+        return {'status': '', 'tool': '', 'category': '', 'items': [], 'body': {'text': likely_text(data)}}
+
+    display = {'status': '', 'tool': '', 'category': '', 'items': [], 'body': {}}
+    for field_number, wire_type, value in fields:
+        if wire_type != 2:
+            continue
+        if field_number in (1, 2):
+            text = likely_text(value)
+            if text:
+                display['items'].append(text)
+        elif field_number == 5:
+            display['status'] = likely_text(value)
+        elif field_number == 6:
+            display['tool'] = likely_text(value)
+        elif field_number == 7:
+            display['category'] = likely_text(value)
+        elif field_number == 9:
+            display['items'].extend(display_items(value))
+        elif field_number == 10:
+            display['body'] = parse_tool_display_body(value)
+    return display
+
+def tool_display_header(display):
+    return " - ".join(part for part in (display.get('status'), display.get('tool')) if part)
+
+def format_tool_display(display):
+    sections = []
+    header = tool_display_header(display)
+    if header:
+        sections.append(f"**{header}**")
+    if display.get('items'):
+        sections.append("\n".join(f"- {item}" for item in display['items']))
+
+    body = display.get('body') or {}
+    if body.get('text'):
+        sections.append(body['text'])
+    if body.get('is_execution'):
+        execution = []
+        if body.get('command'):
+            execution.append("**Command**\n\n" + markdown_code_block('sh', body['command']))
+        metadata = []
+        if body.get('working_dir'):
+            metadata.append(f"- **Directory:** `{body['working_dir']}`")
+        if body.get('exit_code') is not None:
+            metadata.append(f"- **Exit code:** {body['exit_code']}")
+        if metadata:
+            execution.append("\n".join(metadata))
+        if body.get('output'):
+            execution.append("**Output**\n\n" + markdown_code_block('text', body['output']))
+        sections.append("\n\n".join(execution))
+    return "\n\n".join(sections)
+
+def format_direct_tool_output(display, direct):
+    body = display.get('body') or {}
+    if body.get('is_execution') and body.get('output'):
+        return format_tool_display(display)
+
+    sections = []
+    header = tool_display_header(display)
+    if header:
+        sections.append(f"**{header}**")
+    if display.get('items'):
+        sections.append("\n".join(f"- {item}" for item in display['items']))
+    if display.get('tool') == 'terminal' or display.get('category') == 'terminal':
+        sections.append(markdown_code_block('text', direct))
+    else:
+        sections.append(direct)
+    return "\n\n".join(sections)
+
+def extract_tool_output_v2(data, metadata=None):
+    try:
+        fields = decode_wire_fields(data)
+    except Exception:
+        return wire_text(data), ""
+
+    properties = parse_tool_properties(data)
+    key = property_value(properties, 'toolSummary')
+    if not key and metadata is not None:
+        key = metadata.tool_summary
+        if not key and metadata.HasField('tool_call'):
+            key = metadata.tool_call.tool_name
+
+    content = []
+    for raw_result in wire_bytes_all(fields, 2):
+        try:
+            result_fields = decode_wire_fields(raw_result)
+        except Exception:
+            continue
+        display_data = wire_bytes(result_fields, 3)
+        display = parse_tool_display(display_data) if display_data else {}
+        direct = wire_text(wire_bytes(result_fields, 1))
+        if direct:
+            content.append(format_direct_tool_output(display, direct))
+        elif display:
+            formatted = format_tool_display(display)
+            if formatted:
+                content.append(formatted)
+    if not content:
+        command_line = property_value(properties, 'CommandLine')
+        if command_line:
+            content.append(markdown_code_block('sh', command_line))
+    return "\n\n".join(content), key
+
+def extract_api_error(data):
+    try:
+        fields = decode_wire_fields(data)
+    except Exception:
+        return wire_text(data)
+    detail = wire_bytes(fields, 3)
+    if detail:
+        try:
+            detail_fields = decode_wire_fields(detail)
+        except Exception:
+            detail_fields = []
+        message = wire_text(wire_bytes(detail_fields, 2))
+        if message:
+            return message
+    return ""
+
+def extract_step_summary(data):
+    try:
+        fields = decode_wire_fields(data)
+    except Exception:
+        return "", ""
+    title = wire_text(wire_bytes(fields, 4))
+    summary = wire_text(wire_bytes(fields, 5))
+    if summary:
+        return summary, title
+    content = wire_text(wire_bytes(fields, 19))
+    if not title:
+        return content, ""
+    if not content:
+        return title, ""
+    return f"{title}\n\n{content}", title
+
+def extract_task_event(data):
+    try:
+        fields = decode_wire_fields(data)
+    except Exception:
+        return "", ""
+    kind = wire_text(wire_bytes(fields, 3))
+    notification = wire_bytes(fields, 2)
+    if notification:
+        try:
+            notification_fields = decode_wire_fields(notification)
+        except Exception:
+            notification_fields = []
+        title = wire_text(wire_bytes(notification_fields, 1))
+        body = wire_text(wire_bytes(notification_fields, 2))
+        if title and body:
+            return f"{title}\n\n{body}", kind
+        if body:
+            return body, kind
+        if title:
+            return title, kind
+    raw = wire_text(wire_bytes(fields, 1))
+    if raw:
+        return raw, kind
+    return "", kind
+
+def extract_user_command(fields):
+    user_data = wire_bytes(fields, 19)
+    if not user_data:
+        return ""
+    try:
+        user_fields = decode_wire_fields(user_data)
+    except Exception:
+        return ""
+    for raw_nested in wire_bytes_all(user_fields, 3):
+        try:
+            nested_fields = decode_wire_fields(raw_nested)
+        except Exception:
+            continue
+        for raw_command in wire_bytes_all(nested_fields, 2):
+            try:
+                command_fields = decode_wire_fields(raw_command)
+            except Exception:
+                continue
+            for raw_command_entry in wire_bytes_all(command_fields, 27):
+                try:
+                    entry_fields = decode_wire_fields(raw_command_entry)
+                except Exception:
+                    continue
+                for raw_command_value in wire_bytes_all(entry_fields, 1):
+                    try:
+                        value_fields = decode_wire_fields(raw_command_value)
+                    except Exception:
+                        continue
+                    command = wire_text(wire_bytes(value_fields, 1))
+                    if command:
+                        return "/" + command.lstrip('/')
+    return ""
 
 def get_artifacts(brain_dir, db_uuid):
     brain_path = os.path.join(brain_dir, db_uuid)
@@ -196,6 +608,11 @@ async def get_first_user_message(db_path):
                         content = step.user_message.text_content_2 or (
                             step.user_message.nested_content_3.raw_text if step.user_message.HasField('nested_content_3') else ""
                         )
+                        if not content:
+                            try:
+                                content = extract_user_command(decode_wire_fields(row[0]))
+                            except Exception:
+                                content = ""
                         if content:
                             return content
     except Exception:

@@ -13,6 +13,7 @@ import {
   User, 
   Bot, 
   Terminal,
+  TriangleAlert,
   ExternalLink,
   Download,
   FileJson,
@@ -211,7 +212,7 @@ function ChatContent() {
 
   // Compute counts per role
   const roleCounts = useMemo(() => {
-    const counts = { ALL: 0, USER: 0, ASSISTANT: 0, OBSERVATION: 0, SYSTEM: 0 };
+    const counts = { ALL: 0, USER: 0, ASSISTANT: 0, OBSERVATION: 0, SYSTEM: 0, ERROR: 0 };
     if (!data) return counts;
     counts.ALL = data.messages.length;
     for (const m of data.messages) {
@@ -636,6 +637,7 @@ function ChatContent() {
                   { id: "ASSISTANT", label: "Assistant", count: roleCounts.ASSISTANT },
                   { id: "OBSERVATION", label: "Tool Output", count: roleCounts.OBSERVATION },
                   { id: "SYSTEM", label: "System", count: roleCounts.SYSTEM },
+                  { id: "ERROR", label: "Error", count: roleCounts.ERROR },
                 ].map((item) => (
                   <button
                     key={item.id}
@@ -1170,6 +1172,7 @@ function MessageBubble({
   const isAssistant = msg.role === "ASSISTANT";
   const isObservation = msg.role === "OBSERVATION";
   const isSystem = msg.role === "SYSTEM";
+  const isError = msg.role === "ERROR";
 
   return (
     <div className={cn(
@@ -1177,13 +1180,15 @@ function MessageBubble({
       isUser && "bg-blue-50 border-blue-100 ml-8 md:ml-12",
       isAssistant && "bg-white border-gray-100 mr-8 md:mr-12",
       isObservation && "bg-gray-50 border-gray-200 font-mono text-sm mx-4 md:mx-6",
-      isSystem && "bg-amber-50 border-amber-200 text-amber-900 text-xs mx-6 md:mx-10"
+      isSystem && "bg-amber-50 border-amber-200 text-amber-900 text-xs mx-6 md:mx-10",
+      isError && "bg-red-50 border-red-200 text-red-950 text-xs mx-4 md:mx-6"
     )}>
       <div className="flex items-center gap-2 mb-3 text-xs font-bold uppercase tracking-wider text-gray-400">
         {isUser && <User className="w-4 h-4 text-blue-500" />}
         {isAssistant && <Bot className="w-4 h-4 text-green-500" />}
         {isObservation && <Terminal className="w-4 h-4 text-orange-500" />}
         {isSystem && <Bell className="w-4 h-4 text-amber-500" />}
+        {isError && <TriangleAlert className="w-4 h-4 text-red-500" />}
         <span>{msg.role} (Step {msg.idx})</span>
         {isSystem && msg.notification_type && (
           <span className="text-[10px] bg-amber-200 text-amber-800 px-1.5 py-0.5 rounded font-mono">
@@ -1209,6 +1214,10 @@ function MessageBubble({
           <ObservationContent content={msg.content} />
         ) : isSystem ? (
           <pre className="whitespace-pre-wrap break-words font-mono text-xs bg-amber-100/70 text-amber-950 p-3.5 rounded-xl border border-amber-200 overflow-x-auto leading-relaxed">
+            {msg.content}
+          </pre>
+        ) : isError ? (
+          <pre className="whitespace-pre-wrap break-words font-mono text-xs bg-red-100/70 text-red-950 p-3.5 rounded-xl border border-red-200 overflow-x-auto leading-relaxed">
             {msg.content}
           </pre>
         ) : (

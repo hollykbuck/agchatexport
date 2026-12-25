@@ -17,6 +17,8 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/hollykbuck/agchatexport/pb"
 	"github.com/rs/cors"
@@ -212,6 +214,7 @@ func getMessages(dbPath string) ([]map[string]interface{}, error) {
 		if err := proto.Unmarshal(payload, step); err != nil {
 			continue
 		}
+		wireFields, _ := decodeWireFields(payload)
 
 		msg := map[string]interface{}{
 			"idx":  idx,
@@ -222,6 +225,9 @@ func getMessages(dbPath string) ([]map[string]interface{}, error) {
 			content := step.UserMessage.TextContent_2
 			if content == "" && step.UserMessage.NestedContent_3 != nil {
 				content = step.UserMessage.NestedContent_3.RawText
+			}
+			if content == "" {
+				content = extractUserCommand(wireFields)
 			}
 			msg["role"] = "USER"
 			msg["content"] = content
@@ -234,6 +240,9 @@ func getMessages(dbPath string) ([]map[string]interface{}, error) {
 			}
 			if step.AssistantMessage.Thought != "" {
 				msg["thought"] = step.AssistantMessage.Thought
+			}
+			if content == "" && step.AssistantMessage.ToolDirective == nil && step.AssistantMessage.Thought == "" {
+				continue
 			}
 			if step.AssistantMessage.ToolDirective != nil {
 				td := step.AssistantMessage.ToolDirective
@@ -252,8 +261,8 @@ func getMessages(dbPath string) ([]map[string]interface{}, error) {
 			messages = append(messages, msg)
 		} else if step.ToolExecution != nil {
 			msg["role"] = "OBSERVATION"
-			content := ""
-			if step.ToolExecution.Result != nil {
+			content, key := extractToolOutputV2(wireBytes(wireFields, 140), step.Metadata)
+			if content == "" && step.ToolExecution.Result != nil {
 				content = step.ToolExecution.Result.Content
 				if content == "" && step.ToolExecution.Result.Info != nil {
 					content = step.ToolExecution.Result.Info.StatusDesc
@@ -262,7 +271,13 @@ func getMessages(dbPath string) ([]map[string]interface{}, error) {
 					content = fmt.Sprintf("(Saved to %s)", step.ToolExecution.Result.FilePath)
 				}
 			}
+			if content == "" {
+				continue
+			}
 			msg["content"] = content
+			if key != "" {
+				msg["key"] = key
+			}
 			messages = append(messages, msg)
 		} else if step.ToolOutput != nil {
 			msg["role"] = "OBSERVATION"
@@ -271,8 +286,39 @@ func getMessages(dbPath string) ([]map[string]interface{}, error) {
 			messages = append(messages, msg)
 		} else if step.SystemNotification != nil {
 			msg["role"] = "SYSTEM"
-			msg["content"] = step.SystemNotification.Message
-			msg["notification_type"] = step.SystemNotification.NotificationType
+			content, kind := extractTaskEvent(wireBytes(wireFields, 114))
+			if content == "" {
+				content = step.SystemNotification.Message
+			}
+			if kind == "" {
+				kind = step.SystemNotification.NotificationType
+			}
+			if content == "" {
+				continue
+			}
+			msg["content"] = content
+			if kind != "" {
+				msg["notification_type"] = kind
+			}
+			messages = append(messages, msg)
+		} else if apiError := wireBytes(wireFields, 24); len(apiError) > 0 {
+			content := extractAPIError(apiError)
+			if content == "" {
+				continue
+			}
+			msg["role"] = "ERROR"
+			msg["content"] = content
+			messages = append(messages, msg)
+		} else if summary := wireBytes(wireFields, 30); len(summary) > 0 {
+			content, title := extractStepSummary(summary)
+			if content == "" {
+				continue
+			}
+			msg["role"] = "SYSTEM"
+			msg["content"] = content
+			if title != "" {
+				msg["key"] = title
+			}
 			messages = append(messages, msg)
 		}
 	}
@@ -454,6 +500,500 @@ func decodeVarintBackward(data []byte, pos int) int {
 	return val
 }
 
+type wireField struct {
+	number   int
+	wireType int
+	varint   uint64
+	data     []byte
+}
+
+func decodeVarint(data []byte, offset int) (uint64, int, bool) {
+	var value uint64
+	for shift := uint(0); shift < 64 && offset < len(data); shift += 7 {
+		current := data[offset]
+		offset++
+		value |= uint64(current&0x7f) << shift
+		if current&0x80 == 0 {
+			return value, offset, true
+		}
+	}
+	return 0, offset, false
+}
+
+func decodeWireFields(data []byte) ([]wireField, error) {
+	fields := make([]wireField, 0, 8)
+	for offset := 0; offset < len(data); {
+		tag, next, ok := decodeVarint(data, offset)
+		if !ok || tag == 0 {
+			return nil, fmt.Errorf("invalid protobuf tag")
+		}
+		offset = next
+
+		field := wireField{
+			number:   int(tag >> 3),
+			wireType: int(tag & 0x7),
+		}
+		switch field.wireType {
+		case 0:
+			value, next, ok := decodeVarint(data, offset)
+			if !ok {
+				return nil, fmt.Errorf("invalid protobuf varint")
+			}
+			field.varint = value
+			offset = next
+		case 1:
+			if offset+8 > len(data) {
+				return nil, fmt.Errorf("truncated fixed64 field")
+			}
+			field.data = data[offset : offset+8]
+			offset += 8
+		case 2:
+			length, next, ok := decodeVarint(data, offset)
+			if !ok || length > uint64(len(data)-next) {
+				return nil, fmt.Errorf("invalid protobuf length-delimited field")
+			}
+			offset = next
+			field.data = data[offset : offset+int(length)]
+			offset += int(length)
+		case 5:
+			if offset+4 > len(data) {
+				return nil, fmt.Errorf("truncated fixed32 field")
+			}
+			field.data = data[offset : offset+4]
+			offset += 4
+		default:
+			return nil, fmt.Errorf("unsupported protobuf wire type %d", field.wireType)
+		}
+		fields = append(fields, field)
+	}
+	return fields, nil
+}
+
+func wireBytes(fields []wireField, number int) []byte {
+	for _, field := range fields {
+		if field.number == number && field.wireType == 2 {
+			return field.data
+		}
+	}
+	return nil
+}
+
+func wireBytesAll(fields []wireField, number int) [][]byte {
+	var values [][]byte
+	for _, field := range fields {
+		if field.number == number && field.wireType == 2 {
+			values = append(values, field.data)
+		}
+	}
+	return values
+}
+
+func wireVarint(fields []wireField, number int) (uint64, bool) {
+	for _, field := range fields {
+		if field.number == number && field.wireType == 0 {
+			return field.varint, true
+		}
+	}
+	return 0, false
+}
+
+func wireText(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(string(data), "\uFFFD"))
+}
+
+func likelyText(data []byte) string {
+	if len(data) == 0 || !utf8.Valid(data) {
+		return ""
+	}
+	text := strings.TrimSpace(string(data))
+	for _, char := range text {
+		if char == 0 || (unicode.IsControl(char) && char != '\n' && char != '\r' && char != '\t') {
+			return ""
+		}
+	}
+	return text
+}
+
+func markdownCodeBlock(language, content string) string {
+	content = strings.TrimRight(content, "\r\n")
+	fence := "```"
+	for strings.Contains(content, fence) {
+		fence += "`"
+	}
+	return fence + language + "\n" + content + "\n" + fence
+}
+
+func propertyValue(properties map[string]string, key string) string {
+	for currentKey, value := range properties {
+		if strings.EqualFold(currentKey, key) {
+			return value
+		}
+	}
+	return ""
+}
+
+func parseToolProperties(data []byte) map[string]string {
+	fields, err := decodeWireFields(data)
+	if err != nil {
+		return nil
+	}
+	properties := make(map[string]string)
+	for _, rawProperty := range wireBytesAll(fields, 1) {
+		propertyFields, err := decodeWireFields(rawProperty)
+		if err != nil {
+			continue
+		}
+		key := wireText(wireBytes(propertyFields, 1))
+		value := wireText(wireBytes(propertyFields, 2))
+		if key != "" && value != "" {
+			properties[key] = value
+		}
+	}
+	return properties
+}
+
+type toolDisplayBody struct {
+	text        string
+	command     string
+	workingDir  string
+	output      string
+	exitCode    uint64
+	hasExitCode bool
+	isExecution bool
+}
+
+type toolDisplay struct {
+	status   string
+	tool     string
+	category string
+	items    []string
+	body     toolDisplayBody
+}
+
+func fileReferenceFromField(data []byte) string {
+	if text := likelyText(data); text != "" {
+		return text
+	}
+	fields, err := decodeWireFields(data)
+	if err != nil {
+		return ""
+	}
+	return likelyText(wireBytes(fields, 1))
+}
+
+func displayItems(data []byte) []string {
+	if text := likelyText(data); text != "" {
+		return []string{text}
+	}
+	fields, err := decodeWireFields(data)
+	if err != nil {
+		return nil
+	}
+	var items []string
+	for _, field := range fields {
+		if field.wireType != 2 {
+			continue
+		}
+		switch field.number {
+		case 1:
+			if text := likelyText(field.data); text != "" {
+				items = append(items, text)
+			}
+		case 2, 4:
+			if text := fileReferenceFromField(field.data); text != "" {
+				items = append(items, text)
+			}
+		}
+	}
+	return items
+}
+
+func parseToolDisplayBody(data []byte) toolDisplayBody {
+	if text := likelyText(data); text != "" {
+		return toolDisplayBody{text: text}
+	}
+	fields, err := decodeWireFields(data)
+	if err != nil {
+		return toolDisplayBody{}
+	}
+
+	var body toolDisplayBody
+	for _, field := range fields {
+		if field.wireType != 2 {
+			continue
+		}
+		switch field.number {
+		case 1:
+			if text := likelyText(field.data); text != "" {
+				if body.text == "" {
+					body.text = text
+				} else {
+					body.text += "\n\n" + text
+				}
+			}
+		case 3:
+			executionFields, err := decodeWireFields(field.data)
+			if err != nil {
+				continue
+			}
+			body.command = wireText(wireBytes(executionFields, 1))
+			body.workingDir = wireText(wireBytes(executionFields, 2))
+			if exitCode, ok := wireVarint(executionFields, 3); ok {
+				body.exitCode = exitCode
+				body.hasExitCode = true
+			}
+			body.output = wireText(wireBytes(executionFields, 4))
+			body.isExecution = body.command != "" || body.workingDir != "" ||
+				body.output != "" || body.hasExitCode
+		}
+	}
+	return body
+}
+
+func parseToolDisplay(data []byte) toolDisplay {
+	fields, err := decodeWireFields(data)
+	if err != nil {
+		return toolDisplay{body: toolDisplayBody{text: likelyText(data)}}
+	}
+
+	var display toolDisplay
+	for _, field := range fields {
+		if field.wireType != 2 {
+			continue
+		}
+		switch field.number {
+		case 1, 2:
+			if text := likelyText(field.data); text != "" {
+				display.items = append(display.items, text)
+			}
+		case 5:
+			display.status = likelyText(field.data)
+		case 6:
+			display.tool = likelyText(field.data)
+		case 7:
+			display.category = likelyText(field.data)
+		case 9:
+			display.items = append(display.items, displayItems(field.data)...)
+		case 10:
+			display.body = parseToolDisplayBody(field.data)
+		}
+	}
+	return display
+}
+
+func toolDisplayHeader(display toolDisplay) string {
+	parts := make([]string, 0, 2)
+	if display.status != "" {
+		parts = append(parts, display.status)
+	}
+	if display.tool != "" {
+		parts = append(parts, display.tool)
+	}
+	return strings.Join(parts, " - ")
+}
+
+func formatToolDisplay(display toolDisplay) string {
+	var sections []string
+	if header := toolDisplayHeader(display); header != "" {
+		sections = append(sections, "**"+header+"**")
+	}
+	if len(display.items) > 0 {
+		items := make([]string, 0, len(display.items))
+		for _, item := range display.items {
+			items = append(items, "- "+item)
+		}
+		sections = append(sections, strings.Join(items, "\n"))
+	}
+	if display.body.text != "" {
+		sections = append(sections, display.body.text)
+	}
+	if display.body.isExecution {
+		var execution []string
+		if display.body.command != "" {
+			execution = append(execution, "**Command**\n\n"+markdownCodeBlock("sh", display.body.command))
+		}
+		var metadata []string
+		if display.body.workingDir != "" {
+			metadata = append(metadata, "- **Directory:** `"+display.body.workingDir+"`")
+		}
+		if display.body.hasExitCode {
+			metadata = append(metadata, fmt.Sprintf("- **Exit code:** %d", display.body.exitCode))
+		}
+		if len(metadata) > 0 {
+			execution = append(execution, strings.Join(metadata, "\n"))
+		}
+		if display.body.output != "" {
+			execution = append(execution, "**Output**\n\n"+markdownCodeBlock("text", display.body.output))
+		}
+		sections = append(sections, strings.Join(execution, "\n\n"))
+	}
+	return strings.Join(sections, "\n\n")
+}
+
+func formatDirectToolOutput(display toolDisplay, direct string) string {
+	if display.body.isExecution && display.body.output != "" {
+		return formatToolDisplay(display)
+	}
+	var sections []string
+	if header := toolDisplayHeader(display); header != "" {
+		sections = append(sections, "**"+header+"**")
+	}
+	if len(display.items) > 0 {
+		items := make([]string, 0, len(display.items))
+		for _, item := range display.items {
+			items = append(items, "- "+item)
+		}
+		sections = append(sections, strings.Join(items, "\n"))
+	}
+	if display.tool == "terminal" || display.category == "terminal" {
+		sections = append(sections, markdownCodeBlock("text", direct))
+	} else {
+		sections = append(sections, direct)
+	}
+	return strings.Join(sections, "\n\n")
+}
+
+func extractToolOutputV2(data []byte, metadata *pb.StepMetadata) (string, string) {
+	fields, err := decodeWireFields(data)
+	if err != nil {
+		return wireText(data), ""
+	}
+	properties := parseToolProperties(data)
+	key := propertyValue(properties, "toolSummary")
+	if key == "" && metadata != nil {
+		key = metadata.ToolSummary
+		if key == "" && metadata.ToolCall != nil {
+			key = metadata.ToolCall.ToolName
+		}
+	}
+
+	var content []string
+	for _, rawResult := range wireBytesAll(fields, 2) {
+		resultFields, err := decodeWireFields(rawResult)
+		if err != nil {
+			continue
+		}
+		var display toolDisplay
+		if displayData := wireBytes(resultFields, 3); len(displayData) > 0 {
+			display = parseToolDisplay(displayData)
+		}
+		if direct := wireText(wireBytes(resultFields, 1)); direct != "" {
+			content = append(content, formatDirectToolOutput(display, direct))
+		} else if formatted := formatToolDisplay(display); formatted != "" {
+			content = append(content, formatted)
+		}
+	}
+	if len(content) == 0 {
+		if commandLine := propertyValue(properties, "CommandLine"); commandLine != "" {
+			content = append(content, markdownCodeBlock("sh", commandLine))
+		}
+	}
+	return strings.Join(content, "\n\n"), key
+}
+
+func extractAPIError(data []byte) string {
+	fields, err := decodeWireFields(data)
+	if err != nil {
+		return wireText(data)
+	}
+	if detail := wireBytes(fields, 3); len(detail) > 0 {
+		if detailFields, err := decodeWireFields(detail); err == nil {
+			if message := wireText(wireBytes(detailFields, 2)); message != "" {
+				return message
+			}
+		}
+	}
+	return ""
+}
+
+func extractStepSummary(data []byte) (string, string) {
+	fields, err := decodeWireFields(data)
+	if err != nil {
+		return "", ""
+	}
+	title := wireText(wireBytes(fields, 4))
+	if summary := wireText(wireBytes(fields, 5)); summary != "" {
+		return summary, title
+	}
+	content := wireText(wireBytes(fields, 19))
+	if title == "" {
+		return content, ""
+	}
+	if content == "" {
+		return title, ""
+	}
+	return title + "\n\n" + content, title
+}
+
+func extractTaskEvent(data []byte) (string, string) {
+	fields, err := decodeWireFields(data)
+	if err != nil {
+		return "", ""
+	}
+	kind := wireText(wireBytes(fields, 3))
+	if notification := wireBytes(fields, 2); len(notification) > 0 {
+		if notificationFields, err := decodeWireFields(notification); err == nil {
+			title := wireText(wireBytes(notificationFields, 1))
+			body := wireText(wireBytes(notificationFields, 2))
+			switch {
+			case title != "" && body != "":
+				return title + "\n\n" + body, kind
+			case body != "":
+				return body, kind
+			case title != "":
+				return title, kind
+			}
+		}
+	}
+	if raw := wireText(wireBytes(fields, 1)); raw != "" {
+		return raw, kind
+	}
+	return "", kind
+}
+
+func extractUserCommand(fields []wireField) string {
+	userData := wireBytes(fields, 19)
+	if len(userData) == 0 {
+		return ""
+	}
+	userFields, err := decodeWireFields(userData)
+	if err != nil {
+		return ""
+	}
+	for _, rawNested := range wireBytesAll(userFields, 3) {
+		nestedFields, err := decodeWireFields(rawNested)
+		if err != nil {
+			continue
+		}
+		for _, rawCommand := range wireBytesAll(nestedFields, 2) {
+			commandFields, err := decodeWireFields(rawCommand)
+			if err != nil {
+				continue
+			}
+			for _, rawCommandEntry := range wireBytesAll(commandFields, 27) {
+				entryFields, err := decodeWireFields(rawCommandEntry)
+				if err != nil {
+					continue
+				}
+				for _, rawCommandValue := range wireBytesAll(entryFields, 1) {
+					valueFields, err := decodeWireFields(rawCommandValue)
+					if err != nil {
+						continue
+					}
+					command := wireText(wireBytes(valueFields, 1))
+					if command != "" {
+						return "/" + strings.TrimPrefix(command, "/")
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
 func getFirstUserMessage(dbPath string) string {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -482,6 +1022,10 @@ func getFirstUserMessage(dbPath string) string {
 			content := step.UserMessage.TextContent_2
 			if content == "" && step.UserMessage.NestedContent_3 != nil {
 				content = step.UserMessage.NestedContent_3.RawText
+			}
+			if content == "" {
+				wireFields, _ := decodeWireFields(payload)
+				content = extractUserCommand(wireFields)
 			}
 			if content != "" {
 				return content
