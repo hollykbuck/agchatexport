@@ -9,6 +9,14 @@ export interface ChatInfo {
   mod_time: number;
 }
 
+export interface ChatDetailQuery {
+  offset?: number;
+  limit?: number;
+  q?: string;
+  role?: string;
+  signal?: AbortSignal;
+}
+
 export async function getChats(): Promise<ChatInfo[]> {
   const res = await fetch(`${API_BASE}/api/chats`);
   if (!res.ok) throw new Error("Failed to fetch chats");
@@ -16,8 +24,21 @@ export async function getChats(): Promise<ChatInfo[]> {
   return data.chats;
 }
 
-export async function getChatDetail(name: string): Promise<ChatDetail> {
-  const res = await fetch(`${API_BASE}/api/chat/${name}`);
+export async function getChatDetail(
+  name: string,
+  options: ChatDetailQuery = {}
+): Promise<ChatDetail> {
+  const params = new URLSearchParams();
+  if (options.offset !== undefined) params.set("offset", String(options.offset));
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.q) params.set("q", options.q);
+  if (options.role && options.role !== "ALL") params.set("role", options.role);
+
+  const query = params.toString();
+  const res = await fetch(
+    `${API_BASE}/api/chat/${encodeURIComponent(name)}${query ? `?${query}` : ""}`,
+    { signal: options.signal }
+  );
   if (!res.ok) throw new Error("Failed to fetch chat detail");
   return res.json();
 }

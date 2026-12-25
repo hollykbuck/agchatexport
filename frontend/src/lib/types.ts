@@ -33,4 +33,7 @@ export interface ChatDetail {
   messages: Message[];
   artifacts: (ArtifactItem | string)[];
   path?: string;
+  total_messages?: number;
+  total?: number;
+  role_counts?: Record<string, number>;
 }

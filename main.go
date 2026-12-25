@@ -16,7 +16,10 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -169,10 +172,39 @@ func apiChatDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	messages, err := getMessages(dbPath)
+	messages, err := getMessagesCached(dbPath)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+
+	query := r.URL.Query()
+	search := strings.TrimSpace(query.Get("q"))
+	role := strings.ToUpper(strings.TrimSpace(query.Get("role")))
+	roleCounts := countRoles(messages)
+	filtered := filterMessages(messages, search, role)
+
+	totalMessages := len(messages)
+	totalFiltered := len(filtered)
+	visible := filtered
+	if query.Has("limit") || query.Has("offset") {
+		offset := 0
+		if value, err := strconv.Atoi(query.Get("offset")); err == nil && value > 0 {
+			offset = value
+		}
+		limit := 0
+		if value, err := strconv.Atoi(query.Get("limit")); err == nil && value > 0 {
+			limit = value
+		}
+		if offset >= len(filtered) {
+			visible = []map[string]interface{}{}
+		} else {
+			end := len(filtered)
+			if limit > 0 && offset+limit < end {
+				end = offset + limit
+			}
+			visible = filtered[offset:end]
+		}
 	}
 
 	artifacts := getArtifacts(config.BrainDir, dbUUID)
@@ -180,12 +212,125 @@ func apiChatDetail(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"db_name":   dbName,
-		"db_uuid":   dbUUID,
-		"messages":  messages,
-		"artifacts": artifacts,
-		"path":      path,
+		"db_name":        dbName,
+		"db_uuid":        dbUUID,
+		"messages":       visible,
+		"artifacts":      artifacts,
+		"path":           path,
+		"total_messages": totalMessages,
+		"total":          totalFiltered,
+		"role_counts":    roleCounts,
 	})
+}
+
+type messageCacheEntry struct {
+	path     string
+	modTime  time.Time
+	size     int64
+	messages []map[string]interface{}
+}
+
+var (
+	messageCacheMu sync.Mutex
+	cachedMessages messageCacheEntry
+)
+
+func getMessagesCached(dbPath string) ([]map[string]interface{}, error) {
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		return nil, err
+	}
+
+	messageCacheMu.Lock()
+	defer messageCacheMu.Unlock()
+
+	if cachedMessages.path == dbPath &&
+		cachedMessages.modTime.Equal(info.ModTime()) &&
+		cachedMessages.size == info.Size() {
+		return cachedMessages.messages, nil
+	}
+
+	messages, err := getMessages(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	cachedMessages = messageCacheEntry{
+		path:     dbPath,
+		modTime:  info.ModTime(),
+		size:     info.Size(),
+		messages: messages,
+	}
+	return messages, nil
+}
+
+func countRoles(messages []map[string]interface{}) map[string]int {
+	counts := map[string]int{
+		"ALL":         len(messages),
+		"USER":        0,
+		"ASSISTANT":   0,
+		"OBSERVATION": 0,
+		"SYSTEM":      0,
+		"ERROR":       0,
+	}
+	for _, message := range messages {
+		if role, ok := message["role"].(string); ok {
+			if _, exists := counts[role]; exists {
+				counts[role]++
+			}
+		}
+	}
+	return counts
+}
+
+func filterMessages(messages []map[string]interface{}, search, role string) []map[string]interface{} {
+	query := strings.ToLower(search)
+	filtered := make([]map[string]interface{}, 0, len(messages))
+	for _, message := range messages {
+		if role != "" && role != "ALL" {
+			messageRole, _ := message["role"].(string)
+			if messageRole != role {
+				continue
+			}
+		}
+		if query != "" && !messageMatches(message, query) {
+			continue
+		}
+		filtered = append(filtered, message)
+	}
+	return filtered
+}
+
+func messageMatches(message map[string]interface{}, query string) bool {
+	idx := fmt.Sprintf("%d", message["idx"])
+	if idx == query || "#"+idx == query || "step "+idx == query {
+		return true
+	}
+	if value, ok := message["content"].(string); ok && strings.Contains(strings.ToLower(value), query) {
+		return true
+	}
+	if value, ok := message["thought"].(string); ok && strings.Contains(strings.ToLower(value), query) {
+		return true
+	}
+	if value, ok := message["key"].(string); ok && strings.Contains(strings.ToLower(value), query) {
+		return true
+	}
+	if value, ok := message["notification_type"].(string); ok && strings.Contains(strings.ToLower(value), query) {
+		return true
+	}
+	if toolCall, ok := message["tool_call"].(map[string]interface{}); ok {
+		if value, ok := toolCall["tool_name"].(string); ok && strings.Contains(strings.ToLower(value), query) {
+			return true
+		}
+		if args := toolCall["args"]; args != nil {
+			if encoded, err := json.Marshal(args); err == nil && strings.Contains(strings.ToLower(string(encoded)), query) {
+				return true
+			}
+		}
+		if value, ok := toolCall["args_raw"].(string); ok && strings.Contains(strings.ToLower(value), query) {
+			return true
+		}
+	}
+	return false
 }
 
 func getMessages(dbPath string) ([]map[string]interface{}, error) {

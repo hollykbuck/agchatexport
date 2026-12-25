@@ -494,6 +494,71 @@ def extract_user_command(fields):
                         return "/" + command.lstrip('/')
     return ""
 
+_message_cache = {}
+
+async def get_messages_cached(db_path):
+    stat = os.stat(db_path)
+    key = (os.path.abspath(db_path), stat.st_mtime_ns, stat.st_size)
+    cached = _message_cache.get(key)
+    if cached is not None:
+        return cached
+
+    messages = await get_messages(db_path)
+    _message_cache.clear()
+    _message_cache[key] = messages
+    return messages
+
+def count_roles(messages):
+    counts = {
+        "ALL": len(messages),
+        "USER": 0,
+        "ASSISTANT": 0,
+        "OBSERVATION": 0,
+        "SYSTEM": 0,
+        "ERROR": 0,
+    }
+    for message in messages:
+        role = message.get("role")
+        if role in counts:
+            counts[role] += 1
+    return counts
+
+def message_matches(message, query):
+    idx = str(message.get("idx", ""))
+    if query in (idx, f"#{idx}", f"step {idx}"):
+        return True
+    for field in ("content", "thought", "key", "notification_type"):
+        value = message.get(field)
+        if value and query in value.lower():
+            return True
+    tool_call = message.get("tool_call")
+    if tool_call:
+        tool_name = tool_call.get("tool_name", "")
+        if query in tool_name.lower():
+            return True
+        args = tool_call.get("args")
+        if args is not None:
+            try:
+                if query in json.dumps(args).lower():
+                    return True
+            except Exception:
+                pass
+        args_raw = tool_call.get("args_raw", "")
+        if query in args_raw.lower():
+            return True
+    return False
+
+def filter_messages(messages, search, role):
+    query = search.strip().lower()
+    filtered = []
+    for message in messages:
+        if role and role != "ALL" and message.get("role") != role:
+            continue
+        if query and not message_matches(message, query):
+            continue
+        filtered.append(message)
+    return filtered
+
 def get_artifacts(brain_dir, db_uuid):
     brain_path = os.path.join(brain_dir, db_uuid)
     items = []
@@ -654,16 +719,38 @@ async def api_chat_detail(request):
     if not os.path.exists(db_path):
         return web.json_response({"error": "Database not found"}, status=404)
         
-    messages = await get_messages(db_path)
+    messages = await get_messages_cached(db_path)
+    query = request.rel_url.query
+    search = query.get("q", "").strip()
+    role = query.get("role", "").strip().upper()
+    role_counts = count_roles(messages)
+    filtered = filter_messages(messages, search, role)
+
+    visible = filtered
+    if query.get("limit") is not None or query.get("offset") is not None:
+        try:
+            offset = max(0, int(query.get("offset", "0")))
+        except ValueError:
+            offset = 0
+        try:
+            limit = max(0, int(query.get("limit", "0")))
+        except ValueError:
+            limit = 0
+        end = offset + limit if limit > 0 else len(filtered)
+        visible = filtered[offset:end]
+
     artifacts = get_artifacts(brain_dir, db_uuid)
     path = await get_workspace_path(db_path)
     
     return web.json_response({
         "db_name": db_name,
         "db_uuid": db_uuid,
-        "messages": messages,
+        "messages": visible,
         "artifacts": artifacts,
-        "path": path
+        "path": path,
+        "total_messages": len(messages),
+        "total": len(filtered),
+        "role_counts": role_counts,
     })
 
 async def api_view_artifact(request):

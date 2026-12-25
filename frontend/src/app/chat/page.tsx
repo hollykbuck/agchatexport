@@ -102,7 +102,9 @@ function ChatContent() {
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const [selectedRole, setSelectedRole] = useState<string>("ALL");
+  const [exporting, setExporting] = useState<"jsonl" | "markdown" | null>(null);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -126,12 +128,38 @@ function ChatContent() {
   }, [selectedArtifact]);
 
   useEffect(() => {
-    if (name) {
-      getChatDetail(name)
-        .then(setData)
-        .finally(() => setLoading(false));
-    }
-  }, [name]);
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (!name) return;
+    const controller = new AbortController();
+    const offset = pageSize === 0 ? 0 : (currentPage - 1) * pageSize;
+
+    getChatDetail(name, {
+      offset,
+      limit: pageSize,
+      q: debouncedSearchQuery,
+      role: selectedRole,
+      signal: controller.signal,
+    })
+      .then(setData)
+      .catch((error) => {
+        if (error?.name !== "AbortError") {
+          console.error("Failed to fetch chat detail", error);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [name, debouncedSearchQuery, selectedRole, pageSize, currentPage]);
 
   // Keyboard shortcut: Press "/" or Ctrl+F / Cmd+F to focus search input
   useEffect(() => {
@@ -164,81 +192,21 @@ function ChatContent() {
     }
   };
 
-  // Filter messages based on search query & selected role
-  const filteredMessages = useMemo(() => {
-    if (!data) return [];
-    const q = searchQuery.trim().toLowerCase();
+  const roleCounts = {
+    ALL: data?.role_counts?.ALL ?? data?.messages.length ?? 0,
+    USER: data?.role_counts?.USER ?? 0,
+    ASSISTANT: data?.role_counts?.ASSISTANT ?? 0,
+    OBSERVATION: data?.role_counts?.OBSERVATION ?? 0,
+    SYSTEM: data?.role_counts?.SYSTEM ?? 0,
+    ERROR: data?.role_counts?.ERROR ?? 0,
+  };
 
-    return data.messages.filter((msg) => {
-      if (selectedRole !== "ALL" && msg.role !== selectedRole) {
-        return false;
-      }
-
-      if (!q) return true;
-
-      // Match step index (e.g. 12, #12, step 12)
-      if (
-        String(msg.idx) === q ||
-        `#${msg.idx}` === q ||
-        `step ${msg.idx}` === q
-      ) {
-        return true;
-      }
-
-      // Match content
-      if (msg.content && msg.content.toLowerCase().includes(q)) {
-        return true;
-      }
-
-      // Match thought / reasoning
-      if (msg.thought && msg.thought.toLowerCase().includes(q)) {
-        return true;
-      }
-
-      // Match tool calls
-      if (msg.tool_call) {
-        if (msg.tool_call.tool_name.toLowerCase().includes(q)) return true;
-        if (msg.tool_call.args && JSON.stringify(msg.tool_call.args).toLowerCase().includes(q)) return true;
-        if (msg.tool_call.args_raw && msg.tool_call.args_raw.toLowerCase().includes(q)) return true;
-      }
-
-      // Match key / notification_type
-      if (msg.key && msg.key.toLowerCase().includes(q)) return true;
-      if (msg.notification_type && msg.notification_type.toLowerCase().includes(q)) return true;
-
-      return false;
-    });
-  }, [data, searchQuery, selectedRole]);
-
-  // Compute counts per role
-  const roleCounts = useMemo(() => {
-    const counts = { ALL: 0, USER: 0, ASSISTANT: 0, OBSERVATION: 0, SYSTEM: 0, ERROR: 0 };
-    if (!data) return counts;
-    counts.ALL = data.messages.length;
-    for (const m of data.messages) {
-      if (m.role in counts) {
-        counts[m.role as keyof typeof counts]++;
-      }
-    }
-    return counts;
-  }, [data]);
-
-  // Reset to page 1 whenever filters change
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, selectedRole, pageSize]);
-
-  // Pagination calculation
-  const totalItems = filteredMessages.length;
+  const totalMessages = data?.total_messages ?? data?.messages.length ?? 0;
+  const totalItems = data?.total ?? data?.messages.length ?? 0;
   const isAll = pageSize === 0;
   const totalPages = isAll ? 1 : Math.max(1, Math.ceil(totalItems / pageSize));
   const validCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
-
-  const paginatedMessages = useMemo(() => {
-    if (isAll) return filteredMessages;
-    const start = (validCurrentPage - 1) * pageSize;
-    return filteredMessages.slice(start, start + pageSize);
-  }, [filteredMessages, isAll, validCurrentPage, pageSize]);
+  const paginatedMessages = data?.messages ?? [];
 
   const downloadFile = (content: string, filename: string, contentType: string) => {
     const blob = new Blob([content], { type: contentType });
@@ -271,43 +239,64 @@ function ChatContent() {
     return normalizedArtifacts.filter((a) => a.category === "log");
   }, [normalizedArtifacts]);
 
-  const exportAsJSONL = () => {
-    if (!data) return;
-    const msgsToExport = isFiltered ? filteredMessages : data.messages;
-    const jsonl = msgsToExport
-      .map(msg => JSON.stringify({
-        role: msg.role,
-        content: msg.content,
-        thought: msg.thought,
-        tool_call: msg.tool_call,
-        step: msg.idx
-      }))
-      .join("\n");
-    downloadFile(jsonl, `${data.db_name}.jsonl`, "application/x-jsonlines");
+  const exportAsJSONL = async () => {
+    if (!data || !name) return;
+    setExporting("jsonl");
+    try {
+      const exported = await getChatDetail(name, {
+        q: searchQuery.trim(),
+        role: selectedRole,
+      });
+      const jsonl = exported.messages
+        .map(msg => JSON.stringify({
+          role: msg.role,
+          content: msg.content,
+          thought: msg.thought,
+          tool_call: msg.tool_call,
+          step: msg.idx
+        }))
+        .join("\n");
+      downloadFile(jsonl, `${data.db_name}.jsonl`, "application/x-jsonlines");
+    } catch (error) {
+      console.error("Failed to export JSONL", error);
+    } finally {
+      setExporting(null);
+    }
   };
 
-  const exportAsMarkdown = () => {
-    if (!data) return;
-    const msgsToExport = isFiltered ? filteredMessages : data.messages;
-    let md = `# Chat Export: ${data.db_name}\n\n`;
-    if (isFiltered) {
-      md += `> Filtered export: ${msgsToExport.length} of ${data.messages.length} messages\n\n`;
+  const exportAsMarkdown = async () => {
+    if (!data || !name) return;
+    setExporting("markdown");
+    try {
+      const exported = await getChatDetail(name, {
+        q: searchQuery.trim(),
+        role: selectedRole,
+      });
+      const msgsToExport = exported.messages;
+      let md = `# Chat Export: ${data.db_name}\n\n`;
+      if (isFiltered) {
+        md += `> Filtered export: ${msgsToExport.length} of ${exported.total_messages ?? msgsToExport.length} messages\n\n`;
+      }
+      msgsToExport.forEach(msg => {
+        md += `### ${msg.role} (Step ${msg.idx})\n\n`;
+        if (msg.thought) {
+          md += `> **Thinking**:\n> ${msg.thought.split("\n").join("\n> ")}\n\n`;
+        }
+        if (msg.content) {
+          md += `${msg.content}\n\n`;
+        }
+        if (msg.tool_call) {
+          md += `**Action**: \`${msg.tool_call.tool_name}\`\n`;
+          md += `\`\`\`json\n${JSON.stringify(msg.tool_call.args || msg.tool_call.args_raw, null, 2)}\n\`\`\`\n\n`;
+        }
+        md += `---\n\n`;
+      });
+      downloadFile(md, `${data.db_name}.md`, "text/markdown");
+    } catch (error) {
+      console.error("Failed to export Markdown", error);
+    } finally {
+      setExporting(null);
     }
-    msgsToExport.forEach(msg => {
-      md += `### ${msg.role} (Step ${msg.idx})\n\n`;
-      if (msg.thought) {
-        md += `> **Thinking**:\n> ${msg.thought.split("\n").join("\n> ")}\n\n`;
-      }
-      if (msg.content) {
-        md += `${msg.content}\n\n`;
-      }
-      if (msg.tool_call) {
-        md += `**Action**: \`${msg.tool_call.tool_name}\`\n`;
-        md += `\`\`\`json\n${JSON.stringify(msg.tool_call.args || msg.tool_call.args_raw, null, 2)}\n\`\`\`\n\n`;
-      }
-      md += `---\n\n`;
-    });
-    downloadFile(md, `${data.db_name}.md`, "text/markdown");
   };
 
   if (!name) return <div className="p-8 text-gray-500">No database specified</div>;
@@ -343,10 +332,10 @@ function ChatContent() {
             </p>
           )}
           <div className="mt-3 flex items-center gap-2 text-xs text-gray-400 font-mono">
-            <span>{data.messages.length} Total Steps</span>
+            <span>{totalMessages} Total Steps</span>
             {isFiltered && (
               <span className="text-blue-600 font-medium">
-                ({filteredMessages.length} matched)
+                ({totalItems} matched)
               </span>
             )}
           </div>
@@ -361,19 +350,21 @@ function ChatContent() {
             <div className="grid grid-cols-2 gap-2">
               <button 
                 onClick={exportAsJSONL}
-                className="flex items-center justify-center gap-2 p-2 text-xs font-medium bg-gray-50 text-gray-700 hover:bg-blue-50 hover:text-blue-700 rounded-lg border border-gray-200 transition-colors"
-                title={`Export ${isFiltered ? filteredMessages.length : data.messages.length} messages as JSONL`}
+                disabled={exporting !== null}
+                className="flex items-center justify-center gap-2 p-2 text-xs font-medium bg-gray-50 text-gray-700 hover:bg-blue-50 hover:text-blue-700 rounded-lg border border-gray-200 transition-colors disabled:opacity-50"
+                title={`Export ${isFiltered ? totalItems : totalMessages} messages as JSONL`}
               >
                 <FileJson className="w-3.5 h-3.5" />
-                JSONL
+                {exporting === "jsonl" ? "Exporting..." : "JSONL"}
               </button>
               <button 
                 onClick={exportAsMarkdown}
-                className="flex items-center justify-center gap-2 p-2 text-xs font-medium bg-gray-50 text-gray-700 hover:bg-blue-50 hover:text-blue-700 rounded-lg border border-gray-200 transition-colors"
-                title={`Export ${isFiltered ? filteredMessages.length : data.messages.length} messages as Markdown`}
+                disabled={exporting !== null}
+                className="flex items-center justify-center gap-2 p-2 text-xs font-medium bg-gray-50 text-gray-700 hover:bg-blue-50 hover:text-blue-700 rounded-lg border border-gray-200 transition-colors disabled:opacity-50"
+                title={`Export ${isFiltered ? totalItems : totalMessages} messages as Markdown`}
               >
                 <FileCode className="w-3.5 h-3.5" />
-                Markdown
+                {exporting === "markdown" ? "Exporting..." : "Markdown"}
               </button>
             </div>
           </div>
@@ -549,12 +540,18 @@ function ChatContent() {
                   type="text"
                   placeholder="Search in session (content, thinking, tool names, args, step #)... (Press '/' to focus)"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
                   className="w-full pl-9 pr-9 py-2 bg-gray-50 hover:bg-gray-100/80 focus:bg-white border border-gray-200 rounded-xl text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
                 />
                 {searchQuery && (
                   <button
-                    onClick={() => setSearchQuery("")}
+                    onClick={() => {
+                      setSearchQuery("");
+                      setCurrentPage(1);
+                    }}
                     className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-200"
                     title="Clear search"
                   >
@@ -568,7 +565,10 @@ function ChatContent() {
                 <span className="whitespace-nowrap">Page size:</span>
                 <select
                   value={pageSize}
-                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
                   className="bg-gray-50 border border-gray-200 text-gray-700 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium cursor-pointer"
                 >
                   <option value={25}>25</option>
@@ -641,7 +641,10 @@ function ChatContent() {
                 ].map((item) => (
                   <button
                     key={item.id}
-                    onClick={() => setSelectedRole(item.id)}
+                    onClick={() => {
+                      setSelectedRole(item.id);
+                      setCurrentPage(1);
+                    }}
                     className={cn(
                       "px-2.5 py-1 rounded-lg font-medium transition-all flex items-center gap-1.5",
                       selectedRole === item.id
@@ -769,6 +772,7 @@ function ChatContent() {
                     onClick={() => {
                       setSearchQuery("");
                       setSelectedRole("ALL");
+                      setCurrentPage(1);
                     }}
                     className="mt-4 px-3 py-1.5 text-xs font-medium bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg transition-colors"
                   >
