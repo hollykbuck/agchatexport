@@ -490,8 +490,8 @@ function ChatContent() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-[#0b0f19]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-cyan-400"></div>
+      <div className="flex items-center justify-center min-h-screen bg-gray-50">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
       </div>
     );
   }
@@ -1083,13 +1083,13 @@ function ObservationContent({ content }: { content: string }) {
     <div className="relative group">
       <button
         onClick={handleCopy}
-        className="absolute top-2.5 right-2.5 p-1.5 rounded-lg bg-gray-800/80 hover:bg-gray-700 text-gray-400 hover:text-white transition-opacity opacity-0 group-hover:opacity-100 flex items-center gap-1 text-[11px] shadow-sm z-10"
+        className="absolute top-2.5 right-2.5 p-1.5 rounded-lg border border-gray-200 bg-white/90 hover:bg-gray-100 text-gray-500 hover:text-gray-800 transition-opacity opacity-0 group-hover:opacity-100 flex items-center gap-1 text-[11px] shadow-sm z-10"
         title="Copy output"
       >
         {copied ? (
           <>
-            <Check className="w-3.5 h-3.5 text-green-400" />
-            <span className="text-green-400 font-sans">Copied</span>
+            <Check className="w-3.5 h-3.5 text-green-600" />
+            <span className="text-green-700 font-sans">Copied</span>
           </>
         ) : (
           <>
@@ -1098,7 +1098,7 @@ function ObservationContent({ content }: { content: string }) {
           </>
         )}
       </button>
-      <pre className="whitespace-pre-wrap break-words font-mono text-xs bg-gray-950 text-gray-100 p-4 rounded-xl overflow-x-auto leading-relaxed border border-gray-800/80 max-h-[600px] overflow-y-auto">
+      <pre className="whitespace-pre-wrap break-words font-mono text-xs bg-white text-gray-700 p-4 rounded-xl overflow-x-auto leading-relaxed border border-gray-200 max-h-[600px] overflow-y-auto">
         {content}
       </pre>
     </div>
@@ -1135,14 +1135,14 @@ function ToolCallView({
   };
 
   const renderModeSwitcher = () => (
-    <div className="inline-flex rounded-lg bg-gray-800 p-0.5 border border-gray-700/80 shrink-0">
+    <div className="inline-flex rounded-lg bg-gray-100 p-0.5 border border-gray-200 shrink-0">
       <button
         onClick={() => setLocalMode("visual")}
         className={cn(
           "px-2 py-0.5 rounded text-[11px] font-medium transition-all",
           activeMode === "visual"
-            ? "bg-blue-600 text-white shadow-sm"
-            : "text-gray-400 hover:text-gray-200"
+            ? "bg-white text-gray-900 shadow-xs"
+            : "text-gray-500 hover:text-gray-900"
         )}
       >
         {toolName === "edit_file" ? "Diff" : "Visual"}
@@ -1152,8 +1152,8 @@ function ToolCallView({
         className={cn(
           "px-2 py-0.5 rounded text-[11px] font-medium transition-all",
           activeMode === "json"
-            ? "bg-blue-600 text-white shadow-sm"
-            : "text-gray-400 hover:text-gray-200"
+            ? "bg-white text-gray-900 shadow-xs"
+            : "text-gray-500 hover:text-gray-900"
         )}
       >
         Raw JSON
@@ -1164,27 +1164,27 @@ function ToolCallView({
   // If in Raw JSON mode
   if (activeMode === "json") {
     return (
-      <div className="mt-4 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden text-xs">
-        <div className="px-4 py-2.5 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 font-mono text-blue-400 truncate min-w-0">
+      <div className="mt-4 rounded-xl bg-gray-50 border border-gray-200 overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-gray-100/70 border-b border-gray-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-mono text-blue-600 truncate min-w-0">
             <Cpu className="w-3.5 h-3.5 shrink-0" />
-            <span className="font-semibold text-gray-200 truncate">{toolName}</span>
-            <span className="text-gray-400 text-[11px] font-mono hidden sm:inline">
+            <span className="font-semibold text-gray-800 truncate">{toolName}</span>
+            <span className="text-gray-500 text-[11px] font-mono hidden sm:inline">
               (Raw JSON)
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => handleCopy(rawJsonString)}
-              className="p-1 text-gray-400 hover:text-gray-200 transition-colors"
+              className="rounded p-1 text-gray-500 hover:text-gray-900 hover:bg-gray-200/70 transition-colors"
               title="Copy JSON"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
             {renderModeSwitcher()}
           </div>
         </div>
-        <pre className="p-4 font-mono text-xs text-gray-300 max-h-[500px] overflow-y-auto overflow-x-auto whitespace-pre-wrap break-all leading-relaxed bg-gray-950">
+        <pre className="p-4 font-mono text-xs text-gray-700 max-h-[500px] overflow-y-auto overflow-x-auto whitespace-pre-wrap break-all leading-relaxed bg-white">
           {rawJsonString}
         </pre>
       </div>
@@ -1202,58 +1202,58 @@ function ToolCallView({
     const replacementLines = replacement ? replacement.split("\n") : [];
 
     return (
-      <div className="mt-4 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden text-xs">
-        <div className="px-4 py-2.5 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3">
+      <div className="mt-4 rounded-xl bg-gray-50 border border-gray-200 overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-gray-100/70 border-b border-gray-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 truncate min-w-0">
-            <FileEdit className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="font-semibold text-gray-200 truncate">{filename}</span>
-            <span className="text-gray-400 font-mono text-[11px] truncate hidden sm:inline" title={path}>
+            <FileEdit className="w-4 h-4 text-amber-600 shrink-0" />
+            <span className="font-semibold text-gray-800 truncate">{filename}</span>
+            <span className="text-gray-500 font-mono text-[11px] truncate hidden sm:inline" title={path}>
               {path}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => handleCopy(replacement || target)}
-              className="p-1 text-gray-400 hover:text-gray-200 transition-colors"
+              className="rounded p-1 text-gray-500 hover:text-gray-900 hover:bg-gray-200/70 transition-colors"
               title="Copy replacement"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
             {renderModeSwitcher()}
           </div>
         </div>
 
-        <div className="max-h-[500px] overflow-y-auto divide-y divide-gray-900 font-mono text-xs">
+        <div className="max-h-[500px] overflow-y-auto divide-y divide-gray-200 font-mono text-xs">
           {targetLines.length > 0 ? (
-            <div className="bg-red-950/25 py-1">
-              <div className="text-[10px] font-bold text-red-400/80 px-4 py-0.5 uppercase tracking-wider select-none">
+            <div className="bg-red-50/70 py-1">
+              <div className="text-[10px] font-bold text-red-700 px-4 py-0.5 uppercase tracking-wider select-none">
                 Original (Target)
               </div>
               {targetLines.map((line: string, i: number) => (
-                <div key={i} className="px-4 py-0.5 text-red-300 hover:bg-red-950/40 flex items-start">
-                  <span className="w-4 text-red-500/60 select-none mr-2 text-right shrink-0">-</span>
+                <div key={i} className="px-4 py-0.5 text-red-900/80 hover:bg-red-100/70 flex items-start">
+                  <span className="w-4 text-red-500 select-none mr-2 text-right shrink-0">-</span>
                   <span className="whitespace-pre-wrap break-all flex-1">{line || " "}</span>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="px-4 py-1.5 text-gray-500 italic text-[11px]">No target snippet (insert only)</div>
+            <div className="px-4 py-1.5 bg-white text-gray-500 italic text-[11px]">No target snippet (insert only)</div>
           )}
 
           {replacementLines.length > 0 ? (
-            <div className="bg-green-950/25 py-1">
-              <div className="text-[10px] font-bold text-green-400/80 px-4 py-0.5 uppercase tracking-wider select-none">
+            <div className="bg-green-50/70 py-1">
+              <div className="text-[10px] font-bold text-green-700 px-4 py-0.5 uppercase tracking-wider select-none">
                 Replacement
               </div>
               {replacementLines.map((line: string, i: number) => (
-                <div key={i} className="px-4 py-0.5 text-green-300 hover:bg-green-950/40 flex items-start">
-                  <span className="w-4 text-green-500/60 select-none mr-2 text-right shrink-0">+</span>
+                <div key={i} className="px-4 py-0.5 text-green-900/80 hover:bg-green-100/70 flex items-start">
+                  <span className="w-4 text-green-600 select-none mr-2 text-right shrink-0">+</span>
                   <span className="whitespace-pre-wrap break-all flex-1">{line || " "}</span>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="px-4 py-1.5 text-red-400/80 italic text-[11px]">Deleted (empty replacement)</div>
+            <div className="px-4 py-1.5 bg-white text-red-600 italic text-[11px]">Deleted (empty replacement)</div>
           )}
         </div>
       </div>
@@ -1269,37 +1269,37 @@ function ToolCallView({
     const filename = path ? path.split("/").pop() || path : "File";
 
     return (
-      <div className="mt-4 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden text-xs">
-        <div className="px-4 py-2.5 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3">
+      <div className="mt-4 rounded-xl bg-gray-50 border border-gray-200 overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-gray-100/70 border-b border-gray-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 truncate min-w-0">
-            <FilePlus className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="font-semibold text-gray-200 truncate">{filename}</span>
+            <FilePlus className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span className="font-semibold text-gray-800 truncate">{filename}</span>
             {overwrite && (
-              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-950 text-amber-400 border border-amber-800 font-mono">
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-700 border border-amber-200 font-mono">
                 overwrite
               </span>
             )}
             {append && (
-              <span className="text-[10px] px-1.5 py-0.2 rounded bg-blue-950 text-blue-400 border border-blue-800 font-mono">
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-blue-100 text-blue-700 border border-blue-200 font-mono">
                 append
               </span>
             )}
-            <span className="text-gray-400 font-mono text-[11px] truncate hidden sm:inline" title={path}>
+            <span className="text-gray-500 font-mono text-[11px] truncate hidden sm:inline" title={path}>
               {path}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => handleCopy(content)}
-              className="p-1 text-gray-400 hover:text-gray-200 transition-colors"
+              className="rounded p-1 text-gray-500 hover:text-gray-900 hover:bg-gray-200/70 transition-colors"
               title="Copy content"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
             {renderModeSwitcher()}
           </div>
         </div>
-        <pre className="p-4 font-mono text-xs text-gray-300 max-h-[400px] overflow-y-auto overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">
+        <pre className="p-4 font-mono text-xs text-gray-700 bg-white max-h-[400px] overflow-y-auto overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">
           {content}
         </pre>
       </div>
@@ -1312,13 +1312,13 @@ function ToolCallView({
     const summary = getArg("toolSummary");
 
     return (
-      <div className="mt-4 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden text-xs">
-        <div className="px-4 py-2 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 font-mono text-blue-400 truncate min-w-0">
+      <div className="mt-4 rounded-xl bg-gray-50 border border-gray-200 overflow-hidden text-xs">
+        <div className="px-4 py-2 bg-gray-100/70 border-b border-gray-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-mono text-blue-600 truncate min-w-0">
             <Terminal className="w-3.5 h-3.5 shrink-0" />
-            <span className="font-semibold text-gray-300">EXECUTE COMMAND</span>
+            <span className="font-semibold text-gray-800">EXECUTE COMMAND</span>
             {summary && (
-              <span className="text-gray-400 text-[11px] font-sans truncate">
+              <span className="text-gray-500 text-[11px] font-sans truncate">
                 — {summary}
               </span>
             )}
@@ -1326,17 +1326,17 @@ function ToolCallView({
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => handleCopy(cmd)}
-              className="p-1 text-gray-400 hover:text-gray-200 transition-colors"
+              className="rounded p-1 text-gray-500 hover:text-gray-900 hover:bg-gray-200/70 transition-colors"
               title="Copy command"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
             {renderModeSwitcher()}
           </div>
         </div>
-        <div className="p-3.5 font-mono text-xs flex items-start gap-2.5 bg-gray-950">
-          <span className="text-emerald-400 select-none font-bold">$</span>
-          <span className="text-gray-100 flex-1 whitespace-pre-wrap break-all leading-relaxed">{cmd}</span>
+        <div className="p-3.5 font-mono text-xs flex items-start gap-2.5 bg-white">
+          <span className="text-emerald-600 select-none font-bold">$</span>
+          <span className="text-gray-800 flex-1 whitespace-pre-wrap break-all leading-relaxed">{cmd}</span>
         </div>
       </div>
     );
@@ -1350,17 +1350,17 @@ function ToolCallView({
     const filename = path ? path.split("/").pop() || path : "File";
 
     return (
-      <div className="mt-4 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden text-xs">
-        <div className="px-4 py-2.5 bg-gray-900 border-b border-gray-800 flex items-center justify-between gap-3">
+      <div className="mt-4 rounded-xl bg-gray-50 border border-gray-200 overflow-hidden text-xs">
+        <div className="px-4 py-2.5 bg-gray-100/70 border-b border-gray-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 truncate min-w-0">
-            <FileText className="w-4 h-4 text-cyan-400 shrink-0" />
-            <span className="font-semibold text-gray-200 truncate">{filename}</span>
+            <FileText className="w-4 h-4 text-cyan-600 shrink-0" />
+            <span className="font-semibold text-gray-800 truncate">{filename}</span>
             {(startLine || endLine) && (
-              <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800 font-mono">
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-50 text-cyan-700 border border-cyan-200 font-mono">
                 L{startLine || 1} - L{endLine || "end"}
               </span>
             )}
-            <span className="text-gray-400 font-mono text-[11px] truncate hidden sm:inline" title={path}>
+            <span className="text-gray-500 font-mono text-[11px] truncate hidden sm:inline" title={path}>
               {path}
             </span>
           </div>
@@ -1372,15 +1372,15 @@ function ToolCallView({
 
   // Visual: Default fallback
   return (
-    <div className="mt-4 p-4 bg-gray-900 rounded-xl border border-gray-800 text-xs">
+    <div className="mt-4 p-4 bg-gray-50 rounded-xl border border-gray-200 text-xs">
       <div className="flex items-center justify-between gap-2 mb-2 font-mono">
-        <div className="flex items-center gap-2 text-blue-400">
+        <div className="flex items-center gap-2 text-blue-600">
           <Cpu className="w-4 h-4" />
           <span>ACTION: {toolName}</span>
         </div>
         {renderModeSwitcher()}
       </div>
-      <pre className="text-gray-300 overflow-x-auto whitespace-pre-wrap break-words bg-gray-950 p-3 rounded-lg border border-gray-800/80">
+      <pre className="text-gray-700 overflow-x-auto whitespace-pre-wrap break-words bg-white p-3 rounded-lg border border-gray-200">
         {rawJsonString}
       </pre>
     </div>
@@ -1467,7 +1467,7 @@ function MessageBubble({
             {msg.content}
           </pre>
         ) : (
-          <div className="prose prose-sm max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100 break-words whitespace-pre-wrap">
+          <div className="prose prose-sm max-w-none prose-pre:bg-gray-50 prose-pre:text-gray-800 prose-pre:border prose-pre:border-gray-200 break-words whitespace-pre-wrap">
             <MarkdownContent
               content={msg.content}
               onOpenPreview={onOpenPreview}
@@ -1712,7 +1712,7 @@ function ArtifactDrawer({
               />
             </div>
           ) : isMarkdown && viewMode === "rendered" ? (
-            <div className="p-8 prose prose-slate max-w-none prose-pre:bg-gray-900 prose-pre:text-gray-100 prose-table:border-collapse prose-th:bg-gray-100 prose-th:p-2.5 prose-td:p-2.5 prose-td:border prose-td:border-gray-200 break-words">
+            <div className="p-8 prose prose-slate max-w-none prose-pre:bg-gray-50 prose-pre:text-gray-800 prose-pre:border prose-pre:border-gray-200 prose-table:border-collapse prose-th:bg-gray-100 prose-th:p-2.5 prose-td:p-2.5 prose-td:border prose-td:border-gray-200 break-words">
               <MarkdownContent
                 content={content}
                 artifactBase={artifact}
@@ -1720,7 +1720,7 @@ function ArtifactDrawer({
               />
             </div>
           ) : (
-            <div className="p-4 bg-gray-950 text-gray-100 min-h-full font-mono text-xs overflow-x-auto leading-relaxed select-text">
+            <div className="p-4 bg-gray-50 text-gray-800 min-h-full font-mono text-xs overflow-x-auto leading-relaxed select-text">
               <pre className="whitespace-pre-wrap">{content}</pre>
             </div>
           )}

@@ -53,48 +53,47 @@ export default function Home() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-[#0b0f19]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-cyan-400"></div>
+      <div className="flex items-center justify-center min-h-screen bg-gray-50">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
       </div>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[#0b0f19] text-gray-100 px-4 py-8 sm:px-6 sm:py-12 md:px-12">
+    <main className="min-h-screen bg-gray-50 px-4 py-8 text-gray-900 sm:px-6 sm:py-12 md:px-12">
       <div className="max-w-5xl mx-auto">
-        <header className="mb-12 flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-gray-800 pb-8">
+        <header className="mb-12 flex flex-col justify-between gap-6 border-b border-gray-200 pb-8 md:flex-row md:items-center">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-tr from-blue-500 to-blue-600 shadow-lg shadow-blue-200">
               <Database className="w-6 h-6 text-white" />
             </div>
             <div>
-              <h1 className="bg-gradient-to-r from-white via-gray-100 to-gray-400 bg-clip-text text-2xl font-extrabold text-transparent sm:text-3xl">
+              <h1 className="text-2xl font-extrabold tracking-tight text-gray-900 sm:text-3xl">
                 Antigravity Chats
               </h1>
-              <p className="mt-1 text-xs text-gray-400 sm:text-sm">Explore, search, and export your LLM session history</p>
+              <p className="mt-1 text-xs text-gray-500 sm:text-sm">Explore, search, and export your LLM session history</p>
             </div>
           </div>
-          <div className="text-left font-mono text-xs text-gray-500 md:text-right">
+          <div className="w-fit rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-mono text-xs text-gray-500 shadow-sm md:text-right">
             {chats.length} Total Sessions
           </div>
         </header>
 
         {/* Search Bar */}
         <div className="relative mb-8 group">
-          <div className="absolute inset-0 bg-gradient-to-r from-cyan-500/10 to-blue-500/10 rounded-2xl blur-lg opacity-70 group-focus-within:opacity-100 transition-opacity"></div>
-          <div className="relative flex items-center bg-[#131a2b] border border-gray-800 rounded-2xl px-4 py-3.5 focus-within:border-cyan-500/50 focus-within:ring-2 focus-within:ring-cyan-500/10 transition-all">
-            <Search className="w-5 h-5 text-gray-400 mr-3" />
+          <div className="relative flex items-center rounded-2xl border border-gray-200 bg-white px-4 py-3.5 shadow-sm transition-all focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/10">
+            <Search className="mr-3 h-5 w-5 text-gray-400" />
             <input
               type="text"
               placeholder="Search by workspace, path, prompt keywords, or UUID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-transparent border-none text-gray-100 placeholder-gray-500 focus:outline-none text-sm md:text-base"
+              className="w-full border-none bg-transparent text-sm text-gray-900 placeholder-gray-400 focus:outline-none md:text-base"
             />
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery("")}
-                className="p-1 hover:bg-gray-800 rounded-full text-gray-400 hover:text-white transition-colors"
+                className="rounded-full p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -105,13 +104,13 @@ export default function Home() {
         {/* List of Chats */}
         <div className="space-y-4">
           {filteredChats.length === 0 ? (
-            <div className="text-center py-20 bg-[#131a2b] rounded-2xl border border-gray-800/80 shadow-inner">
-              <Folder className="w-12 h-12 text-gray-600 mx-auto mb-4" />
-              <p className="text-gray-400 font-medium">No conversations match your search.</p>
+            <div className="rounded-2xl border border-gray-200 bg-white py-20 text-center shadow-sm">
+              <Folder className="mx-auto mb-4 h-12 w-12 text-gray-300" />
+              <p className="font-medium text-gray-600">No conversations match your search.</p>
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery("")}
-                  className="mt-3 text-sm text-cyan-400 hover:text-cyan-300 font-semibold"
+                  className="mt-3 text-sm font-semibold text-blue-600 hover:text-blue-700"
                 >
                   Clear search filters
                 </button>
@@ -127,61 +126,63 @@ export default function Home() {
                 <Link
                   key={chat.name}
                   href={`/chat?name=${chat.name}`}
-                  className="group relative flex flex-col justify-between gap-4 rounded-2xl border border-gray-800/80 bg-[#131a2b] p-4 shadow-sm transition-all duration-300 hover:border-cyan-500/30 hover:bg-[#182239] hover:shadow-lg hover:shadow-cyan-900/5 sm:p-5 md:flex-row md:items-center"
+                  className="group relative flex flex-col justify-between gap-4 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm transition-all duration-300 hover:border-blue-300 hover:bg-blue-50/30 hover:shadow-md hover:shadow-blue-900/5 sm:p-5 md:flex-row md:items-center"
                 >
                   {/* Left Section: Icon & Path Info */}
                   <div className="flex items-start gap-4 flex-1 min-w-0">
-                    <div className="w-12 h-12 rounded-xl bg-gradient-to-b from-[#1e294b] to-[#111827] border border-gray-800 flex items-center justify-center shrink-0 group-hover:from-cyan-500/20 group-hover:to-blue-600/20 group-hover:border-cyan-500/30 transition-all duration-300">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-blue-100 bg-blue-50 transition-all duration-300 group-hover:border-blue-200 group-hover:bg-blue-100/70">
                       {chat.path ? (
-                        <Folder className="w-6 h-6 text-cyan-400 group-hover:scale-110 transition-transform duration-300" />
+                        <Folder className="h-6 w-6 text-blue-600 transition-transform duration-300 group-hover:scale-110" />
                       ) : (
-                        <Terminal className="w-6 h-6 text-blue-400 group-hover:scale-110 transition-transform duration-300" />
+                        <Terminal className="h-6 w-6 text-blue-500 transition-transform duration-300 group-hover:scale-110" />
                       )}
                     </div>
 
                     <div className="flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <h2 className="text-lg font-bold text-gray-100 group-hover:text-cyan-300 transition-colors truncate max-w-md">
+                        <h2 className="max-w-md truncate text-lg font-bold text-gray-900 transition-colors group-hover:text-blue-700">
                           {title}
                         </h2>
                         {isUuidTitle && (
-                          <span className="text-[10px] bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded font-mono">
+                          <span className="rounded border border-blue-100 bg-blue-50 px-2 py-0.5 font-mono text-[10px] text-blue-700">
                             UUID Name
                           </span>
                         )}
                         {!isUuidTitle && (
-                          <span className="text-[10px] bg-cyan-500/10 text-cyan-400 px-2 py-0.5 rounded font-mono">
+                          <span className="rounded bg-gray-100 px-2 py-0.5 font-mono text-[10px] text-gray-500">
                             {chat.name.replace(".db", "").substring(0, 8)}...
                           </span>
                         )}
                       </div>
 
                       {/* Display the clean path */}
-                      <p className="text-xs font-mono text-gray-500 group-hover:text-gray-400 transition-colors truncate max-w-xl mb-2">
+                      <p className="mb-2 max-w-xl truncate font-mono text-xs text-gray-500 transition-colors group-hover:text-gray-700">
                         {cleanPath}
                       </p>
 
                       {/* Preview message */}
                       {chat.first_message ? (
-                        <p className="text-sm text-gray-400 line-clamp-1 italic font-light bg-gray-900/40 p-2 rounded-lg border border-gray-800/30">
-                          &ldquo;{chat.first_message}&rdquo;
-                        </p>
+                        <div className="rounded-lg border border-gray-200 bg-gray-50 p-2">
+                          <p className="line-clamp-1 text-sm font-light italic text-gray-600">
+                            &ldquo;{chat.first_message}&rdquo;
+                          </p>
+                        </div>
                       ) : (
-                        <p className="text-xs text-gray-600 italic">No messages recorded</p>
+                        <p className="text-xs italic text-gray-500">No messages recorded</p>
                       )}
                     </div>
                   </div>
 
                   {/* Right Section: Time & Go Button */}
-                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-gray-800/50 pt-3 md:flex-col md:items-end md:border-t-0 md:pt-0">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-gray-100 pt-3 md:flex-col md:items-end md:border-t-0 md:pt-0">
                     <div className="flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-gray-500">
-                      <Calendar className="w-3.5 h-3.5 text-gray-500" />
+                      <Calendar className="h-3.5 w-3.5 text-gray-400" />
                       <span>{formatDate(chat.mod_time)}</span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 whitespace-nowrap text-xs font-bold uppercase tracking-wider text-cyan-400 opacity-90 transition-all duration-300 group-hover:opacity-100 md:opacity-0 md:group-hover:translate-x-1">
+                    <div className="flex items-center gap-1.5 whitespace-nowrap text-xs font-bold uppercase tracking-wider text-blue-600 opacity-90 transition-all duration-300 group-hover:opacity-100 md:opacity-0 md:group-hover:translate-x-1">
                       <span>Open Session</span>
-                      <ArrowRight className="w-4 h-4" />
+                      <ArrowRight className="h-4 w-4" />
                     </div>
                   </div>
                 </Link>
