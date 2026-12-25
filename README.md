@@ -7,6 +7,7 @@ A modern, Go-based tool for viewing and exporting Antigravity chat logs. This pr
 - Single Binary Distribution: Frontend Next.js assets are embedded into the binary using `go:embed`.
 - High-Performance Parsing: Native Go implementation for handling Protobuf-serialized chat steps.
 - Modern UI: Built-in responsive Web interface powered by Next.js and Tailwind CSS.
+- Shareable Message Links: Deep-link directly to any message step with `#step-<idx>`, including across paginated sessions.
 - Cross-Platform Support: Binaries available for Linux, Windows, and macOS (amd64/arm64).
 - Build Traceability: Support for `-version` flag to view Commit Hash and Build Time.
 

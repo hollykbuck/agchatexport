@@ -187,17 +187,37 @@ func apiChatDetail(w http.ResponseWriter, r *http.Request) {
 	roleCounts := countRoles(messages)
 	filtered := filterMessages(messages, search, role)
 
+	anchorStep := -1
+	if rawStep := strings.TrimPrefix(strings.TrimSpace(query.Get("step")), "#"); rawStep != "" {
+		if value, err := strconv.Atoi(rawStep); err == nil && value >= 0 {
+			anchorStep = value
+		}
+	}
+	anchorFound := false
+	anchorPosition := -1
+	if anchorStep >= 0 {
+		for index, message := range filtered {
+			if idx, ok := message["idx"].(int); ok && idx == anchorStep {
+				anchorFound = true
+				anchorPosition = index
+				break
+			}
+		}
+	}
+
 	totalMessages := len(messages)
 	totalFiltered := len(filtered)
 	visible := filtered
-	if query.Has("limit") || query.Has("offset") {
-		offset := 0
-		if value, err := strconv.Atoi(query.Get("offset")); err == nil && value > 0 {
-			offset = value
-		}
-		limit := 0
+	offset := 0
+	limit := 0
+	if query.Has("limit") || query.Has("offset") || anchorStep >= 0 {
 		if value, err := strconv.Atoi(query.Get("limit")); err == nil && value > 0 {
 			limit = value
+		}
+		if anchorFound && limit > 0 {
+			offset = (anchorPosition / limit) * limit
+		} else if value, err := strconv.Atoi(query.Get("offset")); err == nil && value > 0 {
+			offset = value
 		}
 		if offset >= len(filtered) {
 			visible = []map[string]interface{}{}
@@ -223,6 +243,9 @@ func apiChatDetail(w http.ResponseWriter, r *http.Request) {
 		"total_messages": totalMessages,
 		"total":          totalFiltered,
 		"role_counts":    roleCounts,
+		"offset":         offset,
+		"limit":          limit,
+		"anchor_found":   anchorFound,
 	})
 }
 

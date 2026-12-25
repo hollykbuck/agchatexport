@@ -36,13 +36,21 @@ import {
   File,
   Layers,
   ChevronDown,
-  Menu
+  Menu,
+  Link2
 } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+function parseStepHash(hash: string): number | null {
+  const match = /^#step-(\d+)$/.exec(hash);
+  if (!match) return null;
+  const step = Number(match[1]);
+  return Number.isSafeInteger(step) ? step : null;
 }
 
 function stripHrefSuffix(href: string): string {
@@ -273,6 +281,11 @@ function ChatContent() {
   const router = useRouter();
   const [data, setData] = useState<ChatDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hashReady, setHashReady] = useState(false);
+  const [anchorStep, setAnchorStep] = useState<number | null>(null);
+  const [pendingScrollStep, setPendingScrollStep] = useState<number | null>(null);
+  const [anchorNotFoundStep, setAnchorNotFoundStep] = useState<number | null>(null);
+  const [highlightedStep, setHighlightedStep] = useState<number | null>(null);
 
   // Selected Artifact for drawer preview
   const [selectedArtifact, setSelectedArtifact] = useState<ArtifactItem | null>(null);
@@ -315,6 +328,48 @@ function ChatContent() {
   };
 
   useEffect(() => {
+    const initialStep = parseStepHash(window.location.hash);
+    setAnchorStep(initialStep);
+    setHighlightedStep(initialStep);
+    setCurrentPage(1);
+    setPendingScrollStep(null);
+    setAnchorNotFoundStep(null);
+    if (initialStep !== null) {
+      setSearchQuery("");
+      setDebouncedSearchQuery("");
+      setSelectedRole("ALL");
+    }
+    setHashReady(true);
+
+    const handleHashChange = () => {
+      const step = parseStepHash(window.location.hash);
+      if (step === null) {
+        setAnchorStep(null);
+        setHighlightedStep(null);
+        setAnchorNotFoundStep(null);
+        return;
+      }
+      const target = document.getElementById(`step-${step}`);
+      if (target) {
+        setAnchorNotFoundStep(null);
+        setHighlightedStep(step);
+        target.scrollIntoView({ block: "start" });
+        return;
+      }
+      setSearchQuery("");
+      setDebouncedSearchQuery("");
+      setSelectedRole("ALL");
+      setCurrentPage(1);
+      setAnchorNotFoundStep(null);
+      setHighlightedStep(step);
+      setAnchorStep(step);
+    };
+
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, [name]);
+
+  useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedSearchQuery(searchQuery.trim());
     }, 250);
@@ -322,7 +377,7 @@ function ChatContent() {
   }, [searchQuery]);
 
   useEffect(() => {
-    if (!name) return;
+    if (!hashReady || anchorStep !== null || !name) return;
     const controller = new AbortController();
     const offset = pageSize === 0 ? 0 : (currentPage - 1) * pageSize;
 
@@ -346,7 +401,64 @@ function ChatContent() {
       });
 
     return () => controller.abort();
-  }, [name, debouncedSearchQuery, selectedRole, pageSize, currentPage]);
+  }, [name, debouncedSearchQuery, selectedRole, pageSize, currentPage, hashReady, anchorStep]);
+
+  useEffect(() => {
+    if (!hashReady || anchorStep === null || !name) return;
+    const controller = new AbortController();
+
+    getChatDetail(name, {
+      step: anchorStep,
+      limit: pageSize > 0 ? pageSize : undefined,
+      signal: controller.signal,
+    })
+      .then((result) => {
+        setData(result);
+        if (result.anchor_found) {
+          if (pageSize > 0 && typeof result.offset === "number") {
+            setCurrentPage(Math.floor(result.offset / pageSize) + 1);
+          }
+          setPendingScrollStep(anchorStep);
+          setAnchorNotFoundStep(null);
+          setHighlightedStep(anchorStep);
+          return;
+        }
+
+        setAnchorNotFoundStep(anchorStep);
+        setHighlightedStep(null);
+        setAnchorStep(null);
+        if (window.location.hash.startsWith("#step-")) {
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `${window.location.pathname}${window.location.search}`
+          );
+        }
+      })
+      .catch((error) => {
+        if (error?.name !== "AbortError") {
+          console.error("Failed to locate anchored message", error);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [name, anchorStep, pageSize, hashReady]);
+
+  useEffect(() => {
+    if (pendingScrollStep === null || loading) return;
+    const target = document.getElementById(`step-${pendingScrollStep}`);
+    if (!target) return;
+    const frame = window.requestAnimationFrame(() => {
+      target.scrollIntoView({ block: "start" });
+      setPendingScrollStep(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pendingScrollStep, loading, data]);
 
   // Keyboard shortcut: Press "/" or Ctrl+F / Cmd+F to focus search input
   useEffect(() => {
@@ -368,6 +480,19 @@ function ChatContent() {
 
   const scrollToTop = () => {
     messagesContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const clearAnchor = () => {
+    setAnchorStep(null);
+    setAnchorNotFoundStep(null);
+    setHighlightedStep(null);
+    if (window.location.hash.startsWith("#step-")) {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${window.location.pathname}${window.location.search}`
+      );
+    }
   };
 
   const scrollToBottom = () => {
@@ -768,6 +893,7 @@ function ChatContent() {
                   placeholder="Search in session (content, thinking, tool names, args, step #)... (Press '/' to focus)"
                   value={searchQuery}
                   onChange={(e) => {
+                    clearAnchor();
                     setSearchQuery(e.target.value);
                     setCurrentPage(1);
                   }}
@@ -782,6 +908,7 @@ function ChatContent() {
                   <button
                     type="button"
                     onClick={() => {
+                      clearAnchor();
                       setSearchQuery("");
                       setCurrentPage(1);
                     }}
@@ -800,6 +927,7 @@ function ChatContent() {
                 <select
                   value={pageSize}
                   onChange={(e) => {
+                    clearAnchor();
                     setPageSize(Number(e.target.value));
                     setCurrentPage(1);
                   }}
@@ -877,6 +1005,7 @@ function ChatContent() {
                   <button
                     key={item.id}
                     onClick={() => {
+                      clearAnchor();
                       setSelectedRole(item.id);
                       setCurrentPage(1);
                     }}
@@ -915,6 +1044,7 @@ function ChatContent() {
                   <button
                     disabled={validCurrentPage <= 1}
                     onClick={() => {
+                      clearAnchor();
                       setCurrentPage(1);
                       scrollToTop();
                     }}
@@ -926,6 +1056,7 @@ function ChatContent() {
                   <button
                     disabled={validCurrentPage <= 1}
                     onClick={() => {
+                      clearAnchor();
                       setCurrentPage(p => Math.max(1, p - 1));
                       scrollToTop();
                     }}
@@ -950,6 +1081,7 @@ function ChatContent() {
                       onBlur={() => {
                         const val = parseInt(jumpPageInput, 10);
                         if (!isNaN(val) && val >= 1 && val <= totalPages) {
+                          clearAnchor();
                           setCurrentPage(val);
                           scrollToTop();
                         }
@@ -959,6 +1091,7 @@ function ChatContent() {
                         if (e.key === "Enter") {
                           const val = parseInt(jumpPageInput, 10);
                           if (!isNaN(val) && val >= 1 && val <= totalPages) {
+                            clearAnchor();
                             setCurrentPage(val);
                             scrollToTop();
                           }
@@ -973,6 +1106,7 @@ function ChatContent() {
                   <button
                     disabled={validCurrentPage >= totalPages}
                     onClick={() => {
+                      clearAnchor();
                       setCurrentPage(p => Math.min(totalPages, p + 1));
                       scrollToTop();
                     }}
@@ -984,6 +1118,7 @@ function ChatContent() {
                   <button
                     disabled={validCurrentPage >= totalPages}
                     onClick={() => {
+                      clearAnchor();
                       setCurrentPage(totalPages);
                       scrollToTop();
                     }}
@@ -1001,6 +1136,12 @@ function ChatContent() {
         {/* Scrollable Messages Stream */}
         <div ref={messagesContainerRef} className="flex-1 overflow-y-auto">
           <div className="max-w-4xl mx-auto py-4 px-3 sm:py-8 sm:px-6 md:px-8">
+            {anchorNotFoundStep !== null && (
+              <div className="mb-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
+                <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>Message step {anchorNotFoundStep} was not found in this session.</span>
+              </div>
+            )}
             {paginatedMessages.length === 0 ? (
               <div className="text-center py-24 text-gray-400">
                 <Search className="w-12 h-12 mx-auto mb-3 opacity-25" />
@@ -1009,6 +1150,7 @@ function ChatContent() {
                 {(searchQuery || selectedRole !== "ALL") && (
                   <button
                     onClick={() => {
+                      clearAnchor();
                       setSearchQuery("");
                       setSelectedRole("ALL");
                       setCurrentPage(1);
@@ -1026,6 +1168,7 @@ function ChatContent() {
                     key={msg.idx}
                     msg={msg}
                     globalToolMode={defaultToolViewMode}
+                    highlighted={msg.idx === highlightedStep}
                     onOpenPreview={openArtifact}
                   />
                 ))}
@@ -1043,6 +1186,7 @@ function ChatContent() {
                   <button
                     disabled={validCurrentPage <= 1}
                     onClick={() => {
+                      clearAnchor();
                       setCurrentPage(p => Math.max(1, p - 1));
                       scrollToTop();
                     }}
@@ -1056,6 +1200,7 @@ function ChatContent() {
                   <button
                     disabled={validCurrentPage >= totalPages}
                     onClick={() => {
+                      clearAnchor();
                       setCurrentPage(p => Math.min(totalPages, p + 1));
                       scrollToTop();
                     }}
@@ -1409,13 +1554,16 @@ function ToolCallView({
 function MessageBubble({
   msg,
   globalToolMode = "visual",
+  highlighted = false,
   onOpenPreview,
 }: {
   msg: Message;
   globalToolMode?: "visual" | "json";
+  highlighted?: boolean;
   onOpenPreview: (artifact: ArtifactItem) => void;
 }) {
   const [showRaw, setShowRaw] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const isUser = msg.role === "USER";
   const isAssistant = msg.role === "ASSISTANT";
   const isObservation = msg.role === "OBSERVATION";
@@ -1423,22 +1571,57 @@ function MessageBubble({
   const isError = msg.role === "ERROR";
   const isMarkdownMessage = !isObservation && !isSystem && !isError;
 
+  const handleCopyLink = async () => {
+    const url = new URL(window.location.href);
+    url.hash = `step-${msg.idx}`;
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch (error) {
+      console.error("Failed to copy message link", error);
+    }
+  };
+
   return (
-    <div className={cn(
-      "rounded-2xl border p-3 shadow-sm sm:p-5 md:p-6",
-      isUser && "bg-blue-50 border-blue-100 ml-2 sm:ml-8 md:ml-12",
-      isAssistant && "bg-white border-gray-100 mr-2 sm:mr-8 md:mr-12",
-      isObservation && "bg-gray-50 border-gray-200 font-mono text-sm mx-2 sm:mx-4 md:mx-6",
-      isSystem && "bg-amber-50 border-amber-200 text-amber-900 text-xs mx-2 sm:mx-6 md:mx-10",
-      isError && "bg-red-50 border-red-200 text-red-950 text-xs mx-2 sm:mx-4 md:mx-6"
-    )}>
+    <div
+      id={`step-${msg.idx}`}
+      className={cn(
+        "scroll-mt-4 rounded-2xl border p-3 shadow-sm transition-shadow sm:p-5 md:p-6",
+        highlighted && "ring-2 ring-blue-400 ring-offset-2 ring-offset-gray-50",
+        isUser && "bg-blue-50 border-blue-100 ml-2 sm:ml-8 md:ml-12",
+        isAssistant && "bg-white border-gray-100 mr-2 sm:mr-8 md:mr-12",
+        isObservation && "bg-gray-50 border-gray-200 font-mono text-sm mx-2 sm:mx-4 md:mx-6",
+        isSystem && "bg-amber-50 border-amber-200 text-amber-900 text-xs mx-2 sm:mx-6 md:mx-10",
+        isError && "bg-red-50 border-red-200 text-red-950 text-xs mx-2 sm:mx-4 md:mx-6"
+      )}
+    >
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-wider text-gray-400">
         {isUser && <User className="w-4 h-4 text-blue-500" />}
         {isAssistant && <Bot className="w-4 h-4 text-green-500" />}
         {isObservation && <Terminal className="w-4 h-4 text-orange-500" />}
         {isSystem && <Bell className="w-4 h-4 text-amber-500" />}
         {isError && <TriangleAlert className="w-4 h-4 text-red-500" />}
-        <span>{msg.role} (Step {msg.idx})</span>
+        <span>
+          {msg.role} (
+          <a
+            href={`#step-${msg.idx}`}
+            title={`Link to step ${msg.idx}`}
+            className="underline-offset-2 transition-colors hover:text-blue-600 hover:underline"
+          >
+            Step {msg.idx}
+          </a>
+          )
+        </span>
+        <button
+          type="button"
+          onClick={handleCopyLink}
+          title={copiedLink ? "Link copied" : "Copy message link"}
+          aria-label={`Copy link to step ${msg.idx}`}
+          className="rounded p-0.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+        >
+          {copiedLink ? <Check className="w-3 h-3 text-green-600" /> : <Link2 className="w-3 h-3" />}
+        </button>
         {isSystem && msg.notification_type && (
           <span className="text-[10px] bg-amber-200 text-amber-800 px-1.5 py-0.5 rounded font-mono">
             {msg.notification_type}

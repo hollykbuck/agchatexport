@@ -39,4 +39,7 @@ export interface ChatDetail {
   total_messages?: number;
   total?: number;
   role_counts?: Record<string, number>;
+  offset?: number;
+  limit?: number;
+  anchor_found?: boolean;
 }

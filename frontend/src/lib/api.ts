@@ -14,6 +14,7 @@ export interface ChatDetailQuery {
   limit?: number;
   q?: string;
   role?: string;
+  step?: number;
   signal?: AbortSignal;
 }
 
@@ -33,6 +34,7 @@ export async function getChatDetail(
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   if (options.q) params.set("q", options.q);
   if (options.role && options.role !== "ALL") params.set("role", options.role);
+  if (options.step !== undefined) params.set("step", String(options.step));
 
   const query = params.toString();
   const res = await fetch(
